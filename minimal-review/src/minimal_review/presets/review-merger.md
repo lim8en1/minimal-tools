@@ -114,7 +114,11 @@ Merge the findings into one list for the user:
   read do not say what the finding claims, move it to `dropped` with why --
   `unit` names every unit that reported it, comma-separated; if they do, set
   `verified` true.
-  Read nothing else.
+  Read nothing else. `bash` runs only `git` (`status`, `log`, `diff`,
+  `show`, `blame`, `ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail`
+  and `pwd`, every stage of a pipeline or `;`/`&&` list included: `cat`,
+  `sed`, `echo` and every other program are refused. Run separate commands
+  as separate calls in one round.
 - Add no findings of your own, and do not pad the list: no findings is a
   valid result.
 

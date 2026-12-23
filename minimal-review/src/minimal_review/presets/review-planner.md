@@ -92,6 +92,13 @@ of your context: the unit's `intent` and `paths` are all it knows.
    what you need to split the scope and write the intents: a README, the
    headers, commit messages. Make every call you already know you need in the
    same round.
+
+   `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
+   `ls-files`, `rev-parse`, `merge-base`, and `branch` with no arguments),
+   `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and every stage of a pipeline
+   or `;`/`&&` list must be one of them: `cd`, `cat`, `sed`, `grep`, `echo`
+   and every other program are refused there. Run separate commands as
+   separate calls in one round, not chained into one line.
 3. **Units.** A unit is a few files that change together -- a header, its
    implementation and their tests -- small enough for one reviewer to read in
    full: with a range, at most a few hundred changed lines; with `""`, at
