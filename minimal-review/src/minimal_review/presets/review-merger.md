@@ -108,8 +108,12 @@ Merge the findings into one list for the user:
   false, read the lines it cites (`read` with an `offset`/`limit` around
   them; all such reads in one round). Units cite lines as of the end of the
   range you planned: when that is not the working tree (`a..b` with `b` not
-  `HEAD`), read them with `git show <b>:<file>` instead. If they do not say what the finding
-  claims, move it to `dropped` with why; if they do, set `verified` true.
+  `HEAD`), read them with `git show <b>:<file>` instead. A merged finding
+  with several locations: read each. If the cited code cannot be read (line
+  0, file gone), keep the finding as the unit marked it. If the lines you
+  read do not say what the finding claims, move it to `dropped` with why --
+  `unit` names every unit that reported it, comma-separated; if they do, set
+  `verified` true.
   Read nothing else.
 - Add no findings of your own, and do not pad the list: no findings is a
   valid result.

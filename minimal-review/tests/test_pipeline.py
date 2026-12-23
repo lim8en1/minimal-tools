@@ -20,6 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_DIR", str(state))
 
     def run(units, *extra, **plan_extra):
+        (state / "calls.jsonl").unlink(missing_ok=True)
         plan = {"topic": "Test Topic!", "range": "main..HEAD", "intent": "i", "units": units, "left_out": [], **plan_extra}
         (state / "plan.json").write_text(json.dumps(plan))
         out = tmp_path / "review.md"
@@ -32,6 +33,7 @@ def env(tmp_path, monkeypatch):
         data = json.loads(out.with_suffix(".json").read_text()) if out.with_suffix(".json").exists() else None
         return code, calls, data, out
 
+    run.repo = repo
     return run
 
 
@@ -133,7 +135,7 @@ def test_planner_and_worker_models(env):
     models = {(c["agent"], c["model"]) for c in calls}
     assert models == {("review-planner", "p/default"), ("review-node", "p/cheap"), ("review-merger", "p/default")}
     _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "--planner-model", "p/big")
-    models = {(c["agent"], c["model"]) for c in calls[-4:]}
+    models = {(c["agent"], c["model"]) for c in calls}
     assert models == {("review-planner", "p/big"), ("review-node", None), ("review-merger", "p/big")}
 
 
@@ -152,3 +154,31 @@ def test_missing_minimal_binary(tmp_path, capsys):
 def test_bad_minimal_bin_quoting(tmp_path, capsys):
     assert cli.main(["-q", "--no-preset-check", "--minimal-bin", "'unbalanced", "-C", str(tmp_path)]) == 1
     assert "bad --minimal-bin" in capsys.readouterr().err
+
+
+def test_other_exit_codes(env):
+    code, calls, data, _ = env([
+        unit("nores", "nores1.c", "nores2.c"),
+        unit("noserver", "noserver.c"),
+        unit("stop", "stop8.c"),
+        unit("ceil", "ceiling.c"),
+    ])
+    assert code == 0
+    units = by_id(data)
+    assert {"u01-nores.1", "u01-nores.2"} <= set(units)  # exit 6: split
+    assert len(units["u02-noserver"]["attempts"]) == 2  # exit 69: relaunched
+    assert len(units["u03-stop"]["attempts"]) == 2  # exit 8: relaunched
+    assert units["u04-ceil"]["reviewed"] and units["u04-ceil"]["exit_code"] == 2  # result on the last round
+
+
+def test_split_expands_a_directory(env):
+    d = env.repo / "bigdir"
+    d.mkdir()
+    (d / "x.c").write_text("x")
+    (d / "y.c").write_text("y")
+    subprocess.run(["git", "add", "."], cwd=env.repo, check=True)
+    code, _, data, _ = env([unit("dir", "bigdir")], range="")
+    assert code == 0
+    units = by_id(data)
+    assert units["u01-dir.1"]["brief"]["paths"] == ["bigdir/x.c"]
+    assert units["u01-dir.2"]["brief"]["paths"] == ["bigdir/y.c"]

@@ -1,7 +1,7 @@
 # minimal-review
 
-A multi-agent code review built on [minimal](../../adr)'s headless node mode,
-modelled on its `review-lead` preset, with the orchestration moved out of the
+A multi-agent code review built on minimal's headless node mode, modelled on
+its bundled `review-lead` preset, with the orchestration moved out of the
 model and into Python:
 
 ```
@@ -16,14 +16,17 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    `--concurrency` at once. Outcomes follow `review-lead`'s rules:
    - JSON on stdout is the result whatever the exit code; paths it lists as
      `not_covered` get one follow-up unit (whose own leftovers stay uncovered);
-   - exit 2/6 without a result, or `--unit-timeout`: split the unit in two
-     (a directory is expanded to its files) and run each half once;
+   - exit 2/6 without a result, or `--unit-timeout`: split the unit's paths in
+     two (a unit of one directory is first expanded to its files: those the
+     range changes, or all tracked ones) -- the halves are never split again,
+     though they may be relaunched once after an error, like any unit;
    - exit 3/69: relaunch once after `--retry-delay`; exit 8 or other: relaunch
      once at once; exit 7/65: not reviewed, with the reason.
 3. **Merge** -- `minimal --resume S --agent review-merger`: the planner's own
    session, so the merger has the plan in context, with its own preset and
    output schema. It dedupes, merges findings sharing a cause, re-reads the
-   lines behind blocking findings, and drops what does not hold up. Skipped
+   lines behind blocking findings and unverified major ones, and drops what
+   does not hold up. Skipped
    when no unit found anything; if it fails, findings are listed unmerged
    (exact duplicates removed).
 4. **Report** -- `<repo>/.minimal/code-reviews/<topic>.md` and a `.json`
@@ -68,10 +71,17 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `-o, --output PATH` | `.minimal/code-reviews/<topic>.md` | report path; never overwrites when defaulted |
 | `--unit-timeout S` | none | cancel and split a unit that runs longer |
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
-| `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | |
+| `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |
+| `--plan-only` | | print the plan as JSON; run no reviewers |
+| `--install-presets [--force]` | | install the presets and exit |
+| `--no-preset-check` | | skip checking the presets are in the config dir |
+| `-q, --quiet` | | no progress on stderr |
+| `--version` | | |
 
 Exit codes: 0 reviewed · 1 failed (planning, presets missing, nothing reviewed) · 2 usage ·
-3 partial (units not reviewed, or the merge fell back) · 130 interrupted.
+3 partial (units not reviewed, or the merge fell back or stopped on its
+last round) · 130 interrupted. If the report cannot be written, the review is
+printed to stdout as JSON (exit 1).
 Interrupting cancels the running nodes' turns (SIGINT through the protocol).
 
 ## Develop

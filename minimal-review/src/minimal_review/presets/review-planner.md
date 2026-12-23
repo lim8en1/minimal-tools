@@ -77,8 +77,10 @@ of your context: the unit's `intent` and `paths` are all it knows.
 
 1. **Range.** Turn the request into one range for every unit:
    - a commit range (`a..b`, `a...b`) as given; one commit `X` as `X^..X`;
-     a branch as `<base>...<branch>`, where `<base>` is `main` or `master`,
-     whichever exists;
+     a branch (a name `git branch` lists) as `<base>...<branch>`, where
+     `<base>` is the base the request names, else `main` or `master`,
+     whichever exists -- if neither does and the request names no base, the
+     request cannot be planned;
    - the uncommitted changes as `HEAD`;
    - the whole repository, directories or topics, with no change named, as
      `""`: the reviewers read the files as they are.
@@ -96,7 +98,7 @@ of your context: the unit's `intent` and `paths` are all it knows.
    most about 1,500 lines of files. Split anything larger. Tests go in the
    unit of the code they test, docs with the code they describe. A file the
    range deletes gets no unit; it is reviewed in the unit of what replaced it.
-   Skip generated, vendored and lock files. When the scope has several
+   Skip generated, vendored and lock files, and list them in `left_out`. When the scope has several
    units, add one more for the contracts between them: its paths are the
    shared headers and interfaces, and its intent names each contract -- who
    produces what, who consumes it, what each side expects.
@@ -109,7 +111,7 @@ of your context: the unit's `intent` and `paths` are all it knows.
    `left_out`. When the scope needs more, plan
    the code that decides what is allowed, or touches the user's data, first,
    and list the rest in `left_out` with why.
-5. **Briefs.** Each unit's `paths` are repo-relative and exist; with a range,
+5. **Briefs.** Each unit has at least one path; its `paths` are repo-relative and exist; with a range,
    they are paths the range changes, plus any file named in the intent to
    judge against. `topics` say what to look for -- `bugs` always; `contracts`,
    `races`, `security`, `error handling` where they apply; `prompt quality`
@@ -117,6 +119,10 @@ of your context: the unit's `intent` and `paths` are all it knows.
    what the code is for and what correct behaviour looks like, in a few
    sentences that stand on their own.
 
-Submit with `submit_result`. If the request cannot be planned -- the range
-does not resolve, the paths it names do not exist, it does not ask for a
-review -- call `report_failure` saying why.
+Submit with `submit_result`: `topic` names the review in a few kebab-case
+words; `intent` says what the reviewed change or code is for; `left_out`
+lists everything in scope that no unit covers, each with why -- empty when
+the units cover it all. If the request cannot be planned -- the range does not
+resolve, the paths it names do not exist, it does not ask for a review, or
+nothing in scope is left to review once generated, vendored and lock files are
+skipped -- call `report_failure` saying why.

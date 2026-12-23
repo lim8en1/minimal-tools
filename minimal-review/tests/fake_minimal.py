@@ -50,13 +50,20 @@ if agent == "review-node":
         fail(7, "paths missing", sid)
     if "reject" in key:
         fail(65, "input does not match input_schema", sid)
-    if "big" in key and len(paths) > 1:
+    # "big": too big unless it is a single file (a dot in the name)
+    if "big" in key and (len(paths) > 1 or "." not in key):
         fail(2, "", sid)
-    if "flaky" in key:
-        marker = state / f"flaky-{key}"
-        if not marker.exists():
-            marker.touch()
-            fail(3, "error: provider returned 429", sid)
+    if "nores" in key and len(paths) > 1:
+        fail(6, "", sid)
+    # fail once with the given exit code, then succeed
+    for word, code, reason in (("flaky", 3, "error: provider returned 429"),
+                               ("noserver", 69, "no server"),
+                               ("stop8", 8, "spend limit")):
+        if word in key:
+            marker = state / f"{word}-{key}"
+            if not marker.exists():
+                marker.touch()
+                fail(code, reason, sid)
     if "broken" in key:
         fail(3, "error: provider returned 500", sid)
     not_covered = ["partial-rest"] if "partial" in key else []
@@ -66,7 +73,8 @@ if agent == "review-node":
     ]
     if "clean" in key:
         findings = []
-    out({"scope": " ".join(paths), "checked": [f"read {p}" for p in paths], "not_covered": not_covered, "findings": findings}, sid)
+    result = {"scope": " ".join(paths), "checked": [f"read {p}" for p in paths], "not_covered": not_covered, "findings": findings}
+    out(result, sid, 2 if "ceiling" in key else 0)
 
 if agent == "review-merger":
     if os.environ.get("FAKE_MERGE_FAIL"):

@@ -96,10 +96,17 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.topic}.md"
     if not args.output:
         md_path = report.unique_path(md_path)
-    md_path.parent.mkdir(parents=True, exist_ok=True)
-    md_path.write_text(report.render_markdown(request, the_plan, outcomes, merged, date))
     json_path = md_path.with_suffix(".json")
-    json_path.write_text(json.dumps(report.to_json(request, the_plan, outcomes, merged, date), indent=2) + "\n")
+    data = report.to_json(request, the_plan, outcomes, merged, date)
+    try:
+        md_path.parent.mkdir(parents=True, exist_ok=True)
+        md_path.write_text(report.render_markdown(request, the_plan, outcomes, merged, date), encoding="utf-8")
+        json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError as e:
+        # Do not lose a finished review to a bad path: the JSON goes to stdout.
+        print(f"minimal-review: cannot write the report to {md_path}: {e}; the review follows as JSON", file=sys.stderr)
+        print(json.dumps(data, indent=2))
+        return EXIT_FAILED
 
     # The reply: where the review is, and what blocks.
     print(md_path)
@@ -116,14 +123,15 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     if merged.note:
         tail.append("merge: " + merged.note)
     print("  " + ", ".join(tail))
-    merge_fell_back = not merged.by_model and bool(merged.note)
+    merge_partial = bool(merged.note)  # fell back to unmerged, or submitted on its last round
     if not any(o.reviewed for o in outcomes):
         return EXIT_FAILED  # nothing was reviewed: never report that as clean
-    return EXIT_PARTIAL if not_reviewed or merge_fell_back else EXIT_OK
+    return EXIT_PARTIAL if not_reviewed or merge_partial else EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     if args.install_presets:
         for line in presets.install(force=args.force):
@@ -144,8 +152,7 @@ def main(argv: list[str] | None = None) -> int:
 
     workdir = Path(args.workdir)
     if not workdir.is_dir():
-        print(f"minimal-review: no such directory: {workdir}", file=sys.stderr)
-        return EXIT_FAILED
+        parser.error(f"no such directory: {workdir}")  # exits 2
 
     try:
         minimal_cmd = shlex.split(args.minimal_bin)

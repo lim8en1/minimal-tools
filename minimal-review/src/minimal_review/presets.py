@@ -26,7 +26,7 @@ def config_dir() -> Path:
 
 
 def shipped_text(name: str) -> str:
-    return resources.files("minimal_review").joinpath("presets", f"{name}.md").read_text()
+    return resources.files("minimal_review").joinpath("presets", f"{name}.md").read_text(encoding="utf-8")
 
 
 def install(force: bool = False) -> list[str]:
@@ -38,7 +38,7 @@ def install(force: bool = False) -> list[str]:
         dest = agents / f"{name}.md"
         text = shipped_text(name)
         if dest.exists():
-            if dest.read_text() == text:
+            if dest.read_text(encoding="utf-8") == text:
                 lines.append(f"{dest}: up to date")
                 continue
             if not force:
@@ -46,7 +46,7 @@ def install(force: bool = False) -> list[str]:
                 continue
             shutil.copy2(dest, dest.with_name(dest.name + ".bak"))
         tmp = dest.with_name(f".{dest.name}.tmp")
-        tmp.write_text(text)
+        tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, dest)  # atomic: an interrupted install leaves the old file
         lines.append(f"{dest}: installed")
     if not (agents / "review-node.md").exists():
@@ -63,6 +63,6 @@ def check() -> tuple[list[str], list[str]]:
         if not path.exists():
             hint = "run `minimal-review --install-presets`" if name in SHIPPED else "it ships with minimal (bundled/agents/)"
             errors.append(f"preset {name} not found at {path}: {hint}")
-        elif name in SHIPPED and path.read_text() != shipped_text(name):
+        elif name in SHIPPED and path.read_text(encoding="utf-8") != shipped_text(name):
             warnings.append(f"{path} differs from the version this tool ships (`--install-presets --force` updates it)")
     return errors, warnings

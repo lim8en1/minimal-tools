@@ -76,8 +76,13 @@ async def plan(cfg: Config, request: str) -> Plan:
     if run.result is None:
         raise PipelineError(f"planning failed (exit {run.exit_code}): {run.reason}")
     r = run.result
-    units = [u for u in r.get("units", []) if u.get("paths")]
-    left_out = list(r.get("left_out", []))
+    units, left_out = [], list(r.get("left_out", []))
+    for u in r.get("units", []):
+        if u.get("paths"):
+            units.append(u)
+        else:
+            cfg.log(f"plan: unit {u.get('name')!r} has no paths; left out")
+            left_out.append(f"unit {u.get('name')!r}: planned without paths")
     if len(units) > cfg.max_units:
         for u in units[cfg.max_units :]:
             left_out.append(f"{', '.join(u['paths'])}: over --max-units {cfg.max_units}")
@@ -154,7 +159,6 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
     outcomes: list[Outcome] = []
     tasks: set[asyncio.Task[None]] = set()
     finished = 0
-    started = time.monotonic()
 
     def submit(unit: Unit, delay: float = 0.0, attempts: list[dict[str, Any]] | None = None) -> None:
         tasks.add(asyncio.create_task(run_one(unit, delay, attempts or [])))
@@ -169,6 +173,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             await asyncio.sleep(delay)
         async with sem:
             cfg.log(f"{unit.id}: start ({len(unit.paths)} paths)")
+            unit_started = time.monotonic()
             run = await node.run_node(
                 cfg.minimal_cmd,
                 REVIEWER,
@@ -179,7 +184,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             )
         attempts.append({"exit_code": run.exit_code, "session_id": run.session_id, "reason": run.reason if run.result is None else ""})
         finished += 1
-        elapsed = time.monotonic() - started
+        elapsed = time.monotonic() - unit_started
 
         # JSON on stdout is the unit's result whatever the exit code.
         if run.result is not None:

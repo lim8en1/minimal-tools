@@ -52,7 +52,7 @@ class NodeRun:
         text = "\n".join(lines).strip()
         if self.timed_out:
             return ("timed out" + (f": {text}" if text else "")).strip()
-        return text or f"exit {self.exit_code}"
+        return text or ("killed" if self.exit_code is None else f"exit {self.exit_code}")
 
 
 def _parse_result(stdout: str) -> dict[str, Any] | None:
