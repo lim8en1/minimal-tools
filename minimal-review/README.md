@@ -1,0 +1,81 @@
+# minimal-review
+
+A multi-agent code review built on [minimal](../../adr)'s headless node mode,
+modelled on its `review-lead` preset, with the orchestration moved out of the
+model and into Python:
+
+```
+request ──▶ review-planner ──▶ review-node × N (parallel, -j) ──▶ review-merger ──▶ report
+              (session S)                                         (resumes S)
+```
+
+1. **Plan** -- `review-planner` turns the request into a range and up to
+   `--max-units` units (a few files each, plus a contracts unit), and lists
+   what it left out.
+2. **Review** -- one `minimal --agent review-node` process per unit, at most
+   `--concurrency` at once. Outcomes follow `review-lead`'s rules:
+   - JSON on stdout is the result whatever the exit code; paths it lists as
+     `not_covered` get one follow-up unit (whose own leftovers stay uncovered);
+   - exit 2/6 without a result, or `--unit-timeout`: split the unit in two
+     (a directory is expanded to its files) and run each half once;
+   - exit 3/69: relaunch once after `--retry-delay`; exit 8 or other: relaunch
+     once at once; exit 7/65: not reviewed, with the reason.
+3. **Merge** -- `minimal --resume S --agent review-merger`: the planner's own
+   session, so the merger has the plan in context, with its own preset and
+   output schema. It dedupes, merges findings sharing a cause, re-reads the
+   lines behind blocking findings, and drops what does not hold up. Skipped
+   when no unit found anything; if it fails, findings are listed unmerged
+   (exact duplicates removed).
+4. **Report** -- `<repo>/.minimal/code-reviews/<topic>.md` and a `.json`
+   beside it with the plan, each unit's brief, attempts, session ids and raw
+   result. stdout gets the report path and the blocking/major findings.
+
+## Install
+
+```sh
+uv tool install ./minimal-review          # from the minimal-tools checkout
+# or: uv tool install "git+<repo-url>#subdirectory=minimal-review"
+minimal-review --install-presets          # review-planner, review-merger -> ~/.config/minimal/agents/
+```
+
+`review-node` ships with minimal (seeded into the config dir from
+`bundled/agents/`). The presets go in the config dir, not the project's
+`.minimal/agents/`: a project-local preset may only narrow permissions, so its
+read-only bash allows would ask, and headless runs deny every ask. A running
+minimal server may need a restart to see newly installed presets.
+`--install-presets` never overwrites an edited copy unless `--force` (which
+keeps a `.bak`).
+
+## Use
+
+```sh
+minimal-review                                   # "Review this repository."
+minimal-review main..HEAD
+minimal-review the uncommitted changes -j 2
+minimal-review "src/server for races and lock ordering" -n 8
+minimal-review --worker-model openrouter/cheap-model --planner-model anthropic/strong-model
+minimal-review --plan-only main..HEAD            # print the plan JSON, run nothing else
+```
+
+| Option | Default | |
+|---|---|---|
+| `-j, --concurrency N` | 4 | reviewers at once; they share one provider, so more mostly buys rate limits |
+| `-n, --max-units N` | 12 | most units in the plan; the rest is listed as left out |
+| `-m, --model P/M` | minimal's `default_model` | every node |
+| `--planner-model P/M` | `--model` | planning and the merge (the same session) |
+| `--worker-model P/M` | `--model` | the review-node workers |
+| `-C, --workdir DIR` | `.` | repository to review (its git root is used) |
+| `-o, --output PATH` | `.minimal/code-reviews/<topic>.md` | report path; never overwrites when defaulted |
+| `--unit-timeout S` | none | cancel and split a unit that runs longer |
+| `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
+| `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | |
+
+Exit codes: 0 reviewed · 1 failed (planning, presets missing, nothing reviewed) · 2 usage ·
+3 partial (units not reviewed, or the merge fell back) · 130 interrupted.
+Interrupting cancels the running nodes' turns (SIGINT through the protocol).
+
+## Develop
+
+```sh
+uv run --group dev pytest      # offline: tests/fake_minimal.py stands in for minimal
+```

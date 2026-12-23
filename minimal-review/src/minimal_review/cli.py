@@ -1,0 +1,183 @@
+"""minimal-review: a multi-agent code review on minimal's headless node mode.
+
+  request -> review-planner -> review-node per unit (parallel) ->
+  review-merger on the planner's session -> report
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+from . import __version__, pipeline, presets, report
+
+DEFAULT_REQUEST = "Review this repository."
+
+EXIT_OK = 0
+EXIT_FAILED = 1  # also: nothing was reviewed
+EXIT_PARTIAL = 3  # some units not reviewed, or the merge fell back
+EXIT_INTERRUPTED = 130
+
+
+def _positive_int(s: str) -> int:
+    v = int(s)
+    if v < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return v
+
+
+def _positive_float(s: str) -> float:
+    v = float(s)
+    if v <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return v
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="minimal-review",
+        description="Plan a code review, run one headless review-node per unit in parallel, "
+        "merge the results on the planner's session, and write a report.",
+        epilog="Exit codes: 0 reviewed, 1 failed, 2 usage, 3 partial (units not reviewed or merge fell back), 130 interrupted.",
+    )
+    p.add_argument("request", nargs="*", help=f"what to review, free-form (default: {DEFAULT_REQUEST!r}); "
+                   "e.g. 'main..HEAD', 'the uncommitted changes', 'src/auth for races'")
+    p.add_argument("-j", "--concurrency", type=_positive_int, default=4, help="reviewers running at once (default 4)")
+    p.add_argument("-n", "--max-units", type=_positive_int, default=12, help="most units the plan may have (default 12)")
+    p.add_argument("-m", "--model", help="PROVIDER/MODEL for every node (default: minimal's default_model)")
+    p.add_argument("--planner-model", metavar="PROVIDER/MODEL",
+                   help="model for planning and for the merge, which resumes the planner's session (default: --model)")
+    p.add_argument("--worker-model", metavar="PROVIDER/MODEL",
+                   help="model for the review-node workers (default: --model)")
+    p.add_argument("-C", "--workdir", default=".", help="repository to review (default: the current directory)")
+    p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<topic>.md; a .json is written beside it)")
+    p.add_argument("--unit-timeout", type=_positive_float, metavar="SECONDS",
+                   help="cancel a reviewer after this long and split its unit (default: none)")
+    p.add_argument("--retry-delay", type=float, default=60.0, metavar="SECONDS",
+                   help="wait before relaunching after a provider or server error (default 60)")
+    p.add_argument("--plan-only", action="store_true", help="print the plan as JSON and stop")
+    p.add_argument("--minimal-bin", default=os.environ.get("MINIMAL_BIN", "minimal"),
+                   help="the minimal command, shell-split (default: $MINIMAL_BIN or 'minimal')")
+    p.add_argument("--install-presets", action="store_true",
+                   help=f"install {', '.join(presets.SHIPPED)} into {presets.config_dir() / 'agents'} and exit")
+    p.add_argument("--force", action="store_true", help="with --install-presets: replace edited copies (keeps a .bak)")
+    p.add_argument("--no-preset-check", action="store_true", help="skip checking that the presets are installed")
+    p.add_argument("-q", "--quiet", action="store_true", help="no progress on stderr")
+    p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    return p
+
+
+def _repo_root(workdir: str) -> str:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"], cwd=workdir, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return str(Path(workdir).resolve())
+
+
+async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> int:
+    the_plan = await pipeline.plan(cfg, request)
+    if args.plan_only:
+        print(json.dumps(the_plan.__dict__, indent=2))
+        return EXIT_OK
+    if not the_plan.units:
+        cfg.log("plan: no units -- nothing to review")
+    outcomes = await pipeline.review(cfg, the_plan)
+    merged = await pipeline.merge(cfg, the_plan, outcomes)
+
+    date = report.today()
+    md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.topic}.md"
+    if not args.output:
+        md_path = report.unique_path(md_path)
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text(report.render_markdown(request, the_plan, outcomes, merged, date))
+    json_path = md_path.with_suffix(".json")
+    json_path.write_text(json.dumps(report.to_json(request, the_plan, outcomes, merged, date), indent=2) + "\n")
+
+    # The reply: where the review is, and what blocks.
+    print(md_path)
+    top = [f for f in merged.findings if f.get("severity") in ("blocking", "major")]
+    for f in top:
+        line = f.get("line") or 0
+        loc = f"{f.get('file')}:{line}" if line else f.get("file")
+        print(f"  [{f.get('severity')}] {loc} -- {f.get('summary')}")
+    minor = len(merged.findings) - len(top)
+    not_reviewed = sum(not o.reviewed for o in outcomes)
+    tail = [f"{len(top)} blocking/major", f"{minor} minor"]
+    if not_reviewed:
+        tail.append(f"{not_reviewed} units not reviewed")
+    if merged.note:
+        tail.append("merge: " + merged.note)
+    print("  " + ", ".join(tail))
+    merge_fell_back = not merged.by_model and bool(merged.note)
+    if not any(o.reviewed for o in outcomes):
+        return EXIT_FAILED  # nothing was reviewed: never report that as clean
+    return EXIT_PARTIAL if not_reviewed or merge_fell_back else EXIT_OK
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+
+    if args.install_presets:
+        for line in presets.install(force=args.force):
+            print(line)
+        print("A running minimal server may need a restart to see new presets.")
+        return EXIT_OK
+
+    log = (lambda _msg: None) if args.quiet else (lambda msg: print(f"[minimal-review] {msg}", file=sys.stderr, flush=True))
+
+    if not args.no_preset_check:
+        errors, warnings = presets.check()
+        for w in warnings:
+            log(f"warning: {w}")
+        if errors:
+            for e in errors:
+                print(f"minimal-review: {e}", file=sys.stderr)
+            return EXIT_FAILED
+
+    workdir = Path(args.workdir)
+    if not workdir.is_dir():
+        print(f"minimal-review: no such directory: {workdir}", file=sys.stderr)
+        return EXIT_FAILED
+
+    try:
+        minimal_cmd = shlex.split(args.minimal_bin)
+    except ValueError as e:
+        minimal_cmd, err = [], str(e)
+    else:
+        err = "empty command"
+    if not minimal_cmd:
+        print(f"minimal-review: bad --minimal-bin {args.minimal_bin!r}: {err}", file=sys.stderr)
+        return EXIT_FAILED
+
+    cfg = pipeline.Config(
+        minimal_cmd=minimal_cmd,
+        workdir=_repo_root(str(workdir)),
+        concurrency=args.concurrency,
+        max_units=args.max_units,
+        planner_model=args.planner_model or args.model,
+        worker_model=args.worker_model or args.model,
+        unit_timeout=args.unit_timeout,
+        retry_delay=args.retry_delay,
+        log=log,
+    )
+    request = " ".join(args.request).strip() or DEFAULT_REQUEST
+    try:
+        return asyncio.run(_run(args, cfg, request))
+    except pipeline.PipelineError as e:
+        print(f"minimal-review: {e}", file=sys.stderr)
+        return EXIT_FAILED
+    except KeyboardInterrupt:
+        print("minimal-review: interrupted", file=sys.stderr)
+        return EXIT_INTERRUPTED
+
+
+if __name__ == "__main__":
+    sys.exit(main())

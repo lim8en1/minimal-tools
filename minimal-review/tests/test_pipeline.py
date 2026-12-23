@@ -1,0 +1,154 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from minimal_review import cli
+
+FAKE = Path(__file__).with_name("fake_minimal.py")
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    state = tmp_path / "state"
+    state.mkdir()
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    monkeypatch.setenv("FAKE_DIR", str(state))
+
+    def run(units, *extra, **plan_extra):
+        plan = {"topic": "Test Topic!", "range": "main..HEAD", "intent": "i", "units": units, "left_out": [], **plan_extra}
+        (state / "plan.json").write_text(json.dumps(plan))
+        out = tmp_path / "review.md"
+        code = cli.main([
+            "-q", "--no-preset-check", "--retry-delay", "0",
+            "--minimal-bin", f"{sys.executable} {FAKE}",
+            "-C", str(repo), "-o", str(out), *extra,
+        ])
+        calls = [json.loads(ln) for ln in (state / "calls.jsonl").read_text().splitlines()]
+        data = json.loads(out.with_suffix(".json").read_text()) if out.with_suffix(".json").exists() else None
+        return code, calls, data, out
+
+    return run
+
+
+def unit(name, *paths):
+    return {"name": name, "paths": list(paths), "topics": ["bugs"], "intent": f"intent {name}"}
+
+
+def by_id(data):
+    return {u["id"]: u for u in data["units"]}
+
+
+def test_happy_path_merges_on_planner_session(env):
+    code, calls, data, out = env([unit("a", "a.c"), unit("b", "b.c")], "-m", "p/m")
+    assert code == 0
+    assert [c["agent"] for c in calls].count("review-node") == 2
+    merge = [c for c in calls if c["agent"] == "review-merger"]
+    assert len(merge) == 1 and merge[0]["resume"] == "S-plan" and merge[0]["model"] == "p/m"
+    # the merger's input matches review-merger's input_schema
+    m = merge[0]["input"]
+    assert set(m) == {"results", "not_reviewed"} and m["not_reviewed"] == []
+    assert [set(r) for r in m["results"]] == [{"unit", "scope", "findings"}] * 2
+    assert {r["scope"] for r in m["results"]} == {"a.c", "b.c"}
+    # the planner's input matches review-planner's input_schema
+    assert calls[0]["input"] == {"request": "Review this repository.", "max_units": 12}
+    dup = [f for f in data["findings"] if f["summary"] == "dup"]
+    assert len(dup) == 1 and sorted(dup[0]["units"]) == ["u01-a", "u02-b"]
+    # briefs match review-node's input_schema exactly
+    brief = next(c for c in calls if c["agent"] == "review-node")["input"]
+    assert set(brief) == {"paths", "range", "topics", "intent"} and brief["range"] == "main..HEAD"
+    assert "# Code review: test-topic" in out.read_text()
+
+
+def test_failures_retries_splits_and_followups(env):
+    code, calls, data, _ = env([
+        unit("f", "fail.c"),
+        unit("big", "big1.c", "big2.c"),
+        unit("flaky", "flaky.c"),
+        unit("part", "partial.c"),
+        unit("rej", "reject.c"),
+        unit("brk", "broken.c"),
+    ])
+    assert code == 3  # partial: some units not reviewed
+    units = by_id(data)
+    assert not units["u01-f"]["reviewed"] and "reported failure" in units["u01-f"]["reason"]
+    assert "u02-big" not in units and units["u02-big.1"]["reviewed"] and units["u02-big.2"]["reviewed"]
+    assert units["u03-flaky"]["reviewed"] and len(units["u03-flaky"]["attempts"]) == 2
+    assert units["u04-part+rest"]["brief"]["paths"] == ["partial-rest"]
+    assert "u04-part+rest+rest" not in units  # a follow-up's not_covered stays uncovered
+    assert not units["u05-rej"]["reviewed"] and "rejected" in units["u05-rej"]["reason"]
+    assert not units["u06-brk"]["reviewed"] and "failed twice" in units["u06-brk"]["reason"]
+    # 7 and 65 are not retried
+    assert sum(c["input"].get("paths") == ["fail.c"] for c in calls) == 1
+
+
+def test_unsplittable_too_big_unit(env):
+    code, _, data, _ = env([unit("big", "big1.c", "big2.c")], "--unit-timeout", "60")
+    assert code == 0  # split succeeds
+    _, _, data, _ = env([unit("slow", "slow.c")], "--unit-timeout", "1")
+    u = by_id(data)["u01-slow"]
+    assert not u["reviewed"] and "timed out" in u["reason"]
+
+
+def test_no_findings_skips_merger(env):
+    code, calls, data, out = env([unit("c", "clean.c")])
+    assert code == 0
+    assert not any(c["agent"] == "review-merger" for c in calls)
+    assert "No findings." in out.read_text()
+
+
+def test_merge_failure_falls_back(env, monkeypatch):
+    monkeypatch.setenv("FAKE_MERGE_FAIL", "1")
+    code, calls, data, _ = env([unit("a", "a.c"), unit("b", "b.c")])
+    assert code == 3
+    assert sum(c["agent"] == "review-merger" for c in calls) == 2  # one relaunch
+    assert not data["merged_by_model"] and "merge step failed" in data["note"]
+    assert len([f for f in data["findings"] if f["summary"] == "dup"]) == 1
+
+
+def test_max_units_enforced(env):
+    _, calls, data, _ = env([unit(str(i), f"{i}.c") for i in range(5)], "-n", "2", "-j", "1")
+    assert sum(c["agent"] == "review-node" for c in calls) == 2
+    assert len(data["plan"]["left_out"]) == 3
+
+
+def test_plan_failure(env, monkeypatch):
+    monkeypatch.setenv("FAKE_PLAN_FAIL", "1")
+    code, calls, data, _ = env([])
+    assert code == 1 and data is None
+
+
+def test_plan_only(env, capsys):
+    code, calls, _, _ = env([unit("a", "a.c")], "--plan-only")
+    assert code == 0 and [c["agent"] for c in calls] == ["review-planner"]
+    assert json.loads(capsys.readouterr().out)["session_id"] == "S-plan"
+
+
+def test_planner_and_worker_models(env):
+    _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "-m", "p/default", "--worker-model", "p/cheap")
+    models = {(c["agent"], c["model"]) for c in calls}
+    assert models == {("review-planner", "p/default"), ("review-node", "p/cheap"), ("review-merger", "p/default")}
+    _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "--planner-model", "p/big")
+    models = {(c["agent"], c["model"]) for c in calls[-4:]}
+    assert models == {("review-planner", "p/big"), ("review-node", None), ("review-merger", "p/big")}
+
+
+def test_empty_plan_is_not_a_clean_review(env):
+    code, _, data, out = env([])
+    assert code == 1
+    assert "Nothing was reviewed" in out.read_text()
+
+
+def test_missing_minimal_binary(tmp_path, capsys):
+    code = cli.main(["-q", "--no-preset-check", "--retry-delay", "0", "--minimal-bin", str(tmp_path / "nope"), "-C", str(tmp_path)])
+    assert code == 1
+    assert "cannot run" in capsys.readouterr().err
+
+
+def test_bad_minimal_bin_quoting(tmp_path, capsys):
+    assert cli.main(["-q", "--no-preset-check", "--minimal-bin", "'unbalanced", "-C", str(tmp_path)]) == 1
+    assert "bad --minimal-bin" in capsys.readouterr().err

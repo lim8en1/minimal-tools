@@ -1,0 +1,313 @@
+"""Plan -> review units in parallel -> merge on the planner's session."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import node
+from .node import NodeRun
+
+PLANNER = "review-planner"
+REVIEWER = "review-node"
+MERGER = "review-merger"
+
+SEVERITIES = ("blocking", "major", "minor")
+
+
+@dataclass
+class Config:
+    minimal_cmd: list[str]
+    workdir: str
+    concurrency: int = 4
+    max_units: int = 12
+    planner_model: str | None = None  # planning and the merge (same session)
+    worker_model: str | None = None  # the review-node units
+    unit_timeout: float | None = None
+    retry_delay: float = 60.0
+    log: Callable[[str], None] = lambda msg: print(msg, file=sys.stderr, flush=True)
+
+
+class PipelineError(Exception):
+    """A stage the review cannot go on without failed."""
+
+
+# --------------------------------------------------------------------- plan
+
+
+@dataclass
+class Plan:
+    topic: str
+    range: str
+    intent: str
+    units: list[dict[str, Any]]
+    left_out: list[str]
+    session_id: str | None
+
+
+def slug(text: str, fallback: str = "review") -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return s[:60].strip("-") or fallback
+
+
+async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[str, Any], **kw: Any) -> NodeRun:
+    """One run, plus one relaunch on a provider/server error or a plugin stop."""
+    run = await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
+    if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED):
+        return run
+    if run.exit_code in (node.MODEL_ERROR, node.NO_SERVER):
+        cfg.log(f"{label}: exit {run.exit_code} ({run.reason}); retrying in {cfg.retry_delay:.0f}s")
+        await asyncio.sleep(cfg.retry_delay)
+    else:
+        cfg.log(f"{label}: exit {run.exit_code} ({run.reason}); retrying")
+    return await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
+
+
+async def plan(cfg: Config, request: str) -> Plan:
+    cfg.log(f"plan: {request!r}")
+    run = await _run_with_retry(
+        cfg, "plan", PLANNER, {"request": request, "max_units": cfg.max_units}, model=cfg.planner_model
+    )
+    if run.result is None:
+        raise PipelineError(f"planning failed (exit {run.exit_code}): {run.reason}")
+    r = run.result
+    units = [u for u in r.get("units", []) if u.get("paths")]
+    left_out = list(r.get("left_out", []))
+    if len(units) > cfg.max_units:
+        for u in units[cfg.max_units :]:
+            left_out.append(f"{', '.join(u['paths'])}: over --max-units {cfg.max_units}")
+        units = units[: cfg.max_units]
+    p = Plan(
+        topic=slug(r.get("topic", "")),
+        range=r.get("range", ""),
+        intent=r.get("intent", ""),
+        units=units,
+        left_out=left_out,
+        session_id=run.session_id,
+    )
+    cfg.log(f"plan: {len(p.units)} units, range {p.range or '(files as they are)'!s}, session {p.session_id}")
+    return p
+
+
+# ------------------------------------------------------------------- review
+
+
+@dataclass
+class Unit:
+    id: str
+    paths: list[str]
+    topics: list[str]
+    intent: str
+    can_split: bool = True  # a unit too big to finish is split in two, once
+    followup: bool = False  # created from `not_covered`: its own is not requeued
+    retries: int = 1  # relaunches left after a transient error
+
+    def brief(self, rng: str) -> dict[str, Any]:
+        return {"paths": self.paths, "range": rng, "topics": self.topics, "intent": self.intent}
+
+
+@dataclass
+class Outcome:
+    unit: Unit
+    result: dict[str, Any] | None = None
+    exit_code: int | None = None
+    reason: str = ""
+    session_id: str | None = None
+    attempts: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def reviewed(self) -> bool:
+        return self.result is not None
+
+
+def _git_files(workdir: str, rng: str, path: str) -> list[str]:
+    """The files under a directory path: the ones the range changes, or all tracked."""
+    cmd = ["git", "diff", "--name-only", "--diff-filter=d", rng, "--", path] if rng else ["git", "ls-files", "--", path]
+    try:
+        out = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return []
+    return [ln for ln in out.splitlines() if ln]
+
+
+def split_unit(unit: Unit, workdir: str, rng: str) -> list[Unit] | None:
+    paths = unit.paths
+    if len(paths) == 1:
+        paths = _git_files(workdir, rng, paths[0])
+    if len(paths) < 2:
+        return None
+    mid = len(paths) // 2
+    return [
+        Unit(f"{unit.id}.{i}", half, unit.topics, unit.intent, can_split=False, followup=unit.followup)
+        for i, half in enumerate((paths[:mid], paths[mid:]), 1)
+    ]
+
+
+async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
+    rng = the_plan.range
+    sem = asyncio.Semaphore(cfg.concurrency)
+    outcomes: list[Outcome] = []
+    tasks: set[asyncio.Task[None]] = set()
+    finished = 0
+    started = time.monotonic()
+
+    def submit(unit: Unit, delay: float = 0.0, attempts: list[dict[str, Any]] | None = None) -> None:
+        tasks.add(asyncio.create_task(run_one(unit, delay, attempts or [])))
+
+    def give_up(unit: Unit, run: NodeRun, attempts: list[dict[str, Any]], reason: str) -> None:
+        outcomes.append(Outcome(unit, None, run.exit_code, reason, run.session_id, attempts))
+        cfg.log(f"{unit.id}: NOT REVIEWED -- {reason}")
+
+    async def run_one(unit: Unit, delay: float, attempts: list[dict[str, Any]]) -> None:
+        nonlocal finished
+        if delay:
+            await asyncio.sleep(delay)
+        async with sem:
+            cfg.log(f"{unit.id}: start ({len(unit.paths)} paths)")
+            run = await node.run_node(
+                cfg.minimal_cmd,
+                REVIEWER,
+                unit.brief(rng),
+                cwd=cfg.workdir,
+                model=cfg.worker_model,
+                timeout=cfg.unit_timeout,
+            )
+        attempts.append({"exit_code": run.exit_code, "session_id": run.session_id, "reason": run.reason if run.result is None else ""})
+        finished += 1
+        elapsed = time.monotonic() - started
+
+        # JSON on stdout is the unit's result whatever the exit code.
+        if run.result is not None:
+            res = run.result
+            outcomes.append(Outcome(unit, res, run.exit_code, "", run.session_id, attempts))
+            n = len(res.get("findings") or [])
+            rest = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
+            partial = " (last round)" if run.exit_code == node.TURN_CEILING else ""
+            cfg.log(f"{unit.id}: done{partial}, {n} findings, {len(rest)} not covered [{elapsed:.0f}s]")
+            if rest and not unit.followup:
+                submit(Unit(f"{unit.id}+rest", rest, unit.topics, unit.intent, followup=True))
+            return
+
+        code = run.exit_code
+        if code == node.FAILED:
+            give_up(unit, run, attempts, f"reviewer reported failure: {run.reason}")
+        elif code == node.REJECTED:
+            give_up(unit, run, attempts, f"brief rejected: {run.reason}")
+        elif code in (node.TURN_CEILING, node.NO_RESULT, None):
+            # Too big for one reviewer: split in two, launch each half once.
+            halves = split_unit(unit, cfg.workdir, rng) if unit.can_split else None
+            what = "timed out" if run.timed_out else f"exit {code}"
+            if halves:
+                cfg.log(f"{unit.id}: {what} without a result; splitting into {', '.join(h.id for h in halves)}")
+                for h in halves:
+                    submit(h)
+            else:
+                give_up(unit, run, attempts, f"{what} without a result, and the unit cannot be split further: {run.reason}")
+        elif unit.retries > 0:
+            unit.retries -= 1
+            # A provider outage or rate limit meets an immediate retry again.
+            delay = cfg.retry_delay if code in (node.MODEL_ERROR, node.NO_SERVER) else 0.0
+            cfg.log(f"{unit.id}: exit {code} ({run.reason}); relaunching" + (f" in {delay:.0f}s" if delay else ""))
+            submit(unit, delay, attempts)
+        else:
+            give_up(unit, run, attempts, f"failed twice, last exit {code}: {run.reason}")
+
+    for i, u in enumerate(the_plan.units, 1):
+        submit(Unit(f"u{i:02d}-{slug(u.get('name', ''), 'unit')}", list(u["paths"]), list(u.get("topics") or ["bugs"]), u.get("intent", "")))
+
+    try:
+        while tasks:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            tasks.difference_update(done)
+            for t in done:
+                t.result()
+    except BaseException:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+    return outcomes
+
+
+# -------------------------------------------------------------------- merge
+
+
+@dataclass
+class Merged:
+    summary: str
+    findings: list[dict[str, Any]]
+    dropped: list[dict[str, Any]]
+    by_model: bool  # False: the mechanical fallback
+    note: str = ""
+
+
+def merge_input(outcomes: list[Outcome]) -> dict[str, Any]:
+    return {
+        "results": [
+            {"unit": o.unit.id, "scope": o.result.get("scope", ""), "findings": o.result.get("findings", [])}
+            for o in outcomes
+            if o.result is not None
+        ],
+        "not_reviewed": [
+            {"unit": o.unit.id, "paths": o.unit.paths, "reason": o.reason} for o in outcomes if o.result is None
+        ],
+    }
+
+
+def _sort_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rank = {s: i for i, s in enumerate(SEVERITIES)}
+    return sorted(findings, key=lambda f: (rank.get(f.get("severity"), 9), f.get("file", ""), f.get("line", 0)))
+
+
+def mechanical_merge(outcomes: list[Outcome], note: str) -> Merged:
+    """Exact-duplicate removal only: what the report falls back to."""
+    seen: dict[tuple[str, int, str], dict[str, Any]] = {}
+    for o in outcomes:
+        for f in (o.result or {}).get("findings") or []:
+            key = (f.get("file", ""), int(f.get("line", 0) or 0), f.get("summary", "").strip().lower())
+            if key in seen:
+                seen[key]["units"].append(o.unit.id)
+            else:
+                seen[key] = {**f, "units": [o.unit.id]}
+    findings = _sort_findings(list(seen.values()))
+    counts = {s: sum(f.get("severity") == s for f in findings) for s in SEVERITIES}
+    reviewed = sum(o.reviewed for o in outcomes)
+    failed = len(outcomes) - reviewed
+    if findings:
+        summary = f"{len(findings)} findings ({', '.join(f'{v} {k}' for k, v in counts.items())}), not merged or re-checked."
+    elif not reviewed:
+        summary = "Nothing was reviewed: " + ("every unit failed." if failed else "the plan had no units.")
+    else:
+        summary = f"The {reviewed} reviewed units found no defects."
+    if findings or reviewed:
+        if failed:
+            summary += f" {failed} units were not reviewed; see below."
+    return Merged(summary, findings, [], by_model=False, note=note)
+
+
+async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
+    if not any((o.result or {}).get("findings") for o in outcomes):
+        return mechanical_merge(outcomes, "")
+    if not the_plan.session_id:
+        return mechanical_merge(outcomes, "The planner's session id was not reported, so the findings were not merged.")
+    cfg.log(f"merge: resuming planner session {the_plan.session_id}")
+    run = await _run_with_retry(
+        cfg, "merge", MERGER, merge_input(outcomes), model=cfg.planner_model, resume=the_plan.session_id
+    )
+    if run.result is None:
+        cfg.log(f"merge: failed (exit {run.exit_code}): {run.reason}; listing findings unmerged")
+        return mechanical_merge(outcomes, f"The merge step failed (exit {run.exit_code}: {run.reason}); findings are listed as the units reported them.")
+    r = run.result
+    cfg.log(f"merge: {len(r.get('findings', []))} findings, {len(r.get('dropped', []))} dropped")
+    return Merged(
+        r.get("summary", ""),
+        _sort_findings(list(r.get("findings", []))),
+        list(r.get("dropped", [])),
+        by_model=True,
+        note="Merged on the last round; the merge may be partial." if run.exit_code == node.TURN_CEILING else "",
+    )

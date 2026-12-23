@@ -1,0 +1,26 @@
+[project]
+name = "minimal-review"
+dynamic = ["version"]
+description = "Multi-agent code review on minimal's headless node mode: plan, review units in parallel, merge."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+minimal-review = "minimal_review.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/minimal_review/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/minimal_review"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
