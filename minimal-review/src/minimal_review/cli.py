@@ -51,16 +51,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-j", "--concurrency", type=_positive_int, default=4, help="reviewers running at once (default 4)")
     p.add_argument("-n", "--max-units", type=_positive_int, default=12, help="most units the plan may have (default 12)")
     p.add_argument("-m", "--model", help="PROVIDER/MODEL for every node (default: minimal's default_model)")
-    p.add_argument("--planner-model", metavar="PROVIDER/MODEL",
-                   help="model for planning and for the merge, which resumes the planner's session (default: --model)")
+    p.add_argument("--planner-model", metavar="PROVIDER/MODEL", help="model for planning (default: --model)")
+    p.add_argument("--merger-model", metavar="PROVIDER/MODEL",
+                   help="model for the merge, which resumes the planner's session on it (default: --model)")
     p.add_argument("--worker-model", metavar="PROVIDER/MODEL",
                    help="model for the review-node workers (default: --model)")
     p.add_argument("-C", "--workdir", default=".", help="repository to review (default: the current directory)")
-    p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<topic>.md; a .json is written beside it)")
+    p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<report_name>.md; a .json is written beside it)")
     p.add_argument("--unit-timeout", type=_positive_float, metavar="SECONDS",
                    help="cancel a reviewer after this long and split its unit (default: none)")
     p.add_argument("--retry-delay", type=float, default=60.0, metavar="SECONDS",
                    help="wait before relaunching after a provider or server error (default 60)")
+    p.add_argument("--full-report", action="store_true",
+                   help="also put minor findings' detail, reporting units and each unit's checks in the markdown "
+                   "(the .json always has them)")
     p.add_argument("--plan-only", action="store_true", help="print the plan as JSON and stop")
     p.add_argument("--minimal-bin", default=os.environ.get("MINIMAL_BIN", "minimal"),
                    help="the minimal command, shell-split (default: $MINIMAL_BIN or 'minimal')")
@@ -93,14 +97,16 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     merged = await pipeline.merge(cfg, the_plan, outcomes)
 
     date = report.today()
-    md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.topic}.md"
+    md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.report_name}.md"
     if not args.output:
         md_path = report.unique_path(md_path)
     json_path = md_path.with_suffix(".json")
     data = report.to_json(request, the_plan, outcomes, merged, date)
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(report.render_markdown(request, the_plan, outcomes, merged, date), encoding="utf-8")
+        md_path.write_text(
+            report.render_markdown(request, the_plan, outcomes, merged, date, full=args.full_report), encoding="utf-8"
+        )
         json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         # Do not lose a finished review to a bad path: the JSON goes to stdout.
@@ -136,7 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.install_presets:
         for line in presets.install(force=args.force):
             print(line)
-        print("A running minimal server may need a restart to see new presets.")
+        print("A running minimal server keeps the presets it has already loaded: restart it "
+              "(minimal-server) so an updated preset takes effect.")
         return EXIT_OK
 
     log = (lambda _msg: None) if args.quiet else (lambda msg: print(f"[minimal-review] {msg}", file=sys.stderr, flush=True))
@@ -170,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
         concurrency=args.concurrency,
         max_units=args.max_units,
         planner_model=args.planner_model or args.model,
+        merger_model=args.merger_model or args.model,
         worker_model=args.worker_model or args.model,
         unit_timeout=args.unit_timeout,
         retry_delay=args.retry_delay,

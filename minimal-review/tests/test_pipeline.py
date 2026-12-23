@@ -21,7 +21,7 @@ def env(tmp_path, monkeypatch):
 
     def run(units, *extra, **plan_extra):
         (state / "calls.jsonl").unlink(missing_ok=True)
-        plan = {"topic": "Test Topic!", "range": "main..HEAD", "intent": "i", "units": units, "left_out": [], **plan_extra}
+        plan = {"report_name": "Test Topic!", "range": "main..HEAD", "purpose": "i", "units": units, "left_out": [], **plan_extra}
         (state / "plan.json").write_text(json.dumps(plan))
         out = tmp_path / "review.md"
         code = cli.main([
@@ -63,7 +63,10 @@ def test_happy_path_merges_on_planner_session(env):
     # briefs match review-node's input_schema exactly
     brief = next(c for c in calls if c["agent"] == "review-node")["input"]
     assert set(brief) == {"paths", "range", "topics", "intent"} and brief["range"] == "main..HEAD"
-    assert "# Code review: test-topic" in out.read_text()
+    text = out.read_text()
+    assert "# Review: test-topic" in text
+    # compact by default: minor details, reporting units and checks only in --full-report
+    assert "read a.c" not in text and "u01-a" not in text
 
 
 def test_failures_retries_splits_and_followups(env):
@@ -100,7 +103,7 @@ def test_no_findings_skips_merger(env):
     code, calls, data, out = env([unit("c", "clean.c")])
     assert code == 0
     assert not any(c["agent"] == "review-merger" for c in calls)
-    assert "No findings." in out.read_text()
+    assert "found no defects" in out.read_text()
 
 
 def test_merge_failure_falls_back(env, monkeypatch):
@@ -134,9 +137,13 @@ def test_planner_and_worker_models(env):
     _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "-m", "p/default", "--worker-model", "p/cheap")
     models = {(c["agent"], c["model"]) for c in calls}
     assert models == {("review-planner", "p/default"), ("review-node", "p/cheap"), ("review-merger", "p/default")}
-    _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "--planner-model", "p/big")
+    _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "--planner-model", "p/fast", "--merger-model", "p/smart")
     models = {(c["agent"], c["model"]) for c in calls}
-    assert models == {("review-planner", "p/big"), ("review-node", None), ("review-merger", "p/big")}
+    assert models == {("review-planner", "p/fast"), ("review-node", None), ("review-merger", "p/smart")}
+    # each role falls back to --model, not to another role's model
+    _, calls, _, _ = env([unit("a", "a.c"), unit("b", "b.c")], "-m", "p/m", "--planner-model", "p/fast")
+    models = {(c["agent"], c["model"]) for c in calls}
+    assert models == {("review-planner", "p/fast"), ("review-node", "p/m"), ("review-merger", "p/m")}
 
 
 def test_empty_plan_is_not_a_clean_review(env):
@@ -182,3 +189,19 @@ def test_split_expands_a_directory(env):
     units = by_id(data)
     assert units["u01-dir.1"]["brief"]["paths"] == ["bigdir/x.c"]
     assert units["u01-dir.2"]["brief"]["paths"] == ["bigdir/y.c"]
+
+
+def test_full_report(env):
+    _, _, _, out = env([unit("a", "a.c"), unit("b", "b.c")], "--full-report")
+    text = out.read_text()
+    assert "read a.c" in text and "u01-a, u02-b" in text  # checks and reporting units
+
+
+def test_coverage_section(env):
+    _, _, _, out = env([unit("a", "a.c"), unit("f", "fail.c"), unit("c", "ceiling.c"), unit("p", "partial.c")])
+    text = out.read_text().split("## Coverage", 1)[1]
+    assert "**Full:** `a.c`, `partial.c`" in text  # partial.c itself was covered; its leftover was not
+    assert "- `ceiling.c` -- u03-c stopped on its last round; checked: read ceiling.c" in text
+    assert "- `fail.c` -- u02-f: reviewer reported failure: paths missing" in text
+    # the follow-up reached partial-rest but listed it again as not covered
+    assert "- `partial-rest` -- not reached by u04-p+rest" in text

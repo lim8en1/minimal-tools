@@ -48,14 +48,14 @@ tool_config:
     output_schema:
       type: object
       additionalProperties: false
-      required: [summary, findings, dropped]
+      required: [verdict, findings, dropped]
       properties:
-        summary:
+        verdict:
           type: string
-          description: "Two to five sentences: the state of what was reviewed and its most serious problems; say so when there are none"
+          description: "Up to one short paragraph, concise: the overall state of what was reviewed. Not a list of the findings"
         findings:
           type: array
-          description: "The merged findings, most severe first"
+          description: "The merged findings; empty when there are none"
           items:
             type: object
             additionalProperties: false
@@ -64,12 +64,12 @@ tool_config:
               severity: {type: string, enum: [blocking, major, minor]}
               file: {type: string, description: "Repo-relative path"}
               line: {type: integer, description: "1-based; 0 when not line-specific"}
-              summary: {type: string, description: "The defect, one line"}
-              detail: {type: string, description: "Which input or state makes it go wrong, and how; for a merged finding, every symptom with its file and line"}
+              summary: {type: string, description: "One sentence, concise: the defect, naming the function or setting verbatim"}
+              detail: {type: string, description: "One or two sentences, precise: the input or state, what goes wrong, and where, with function, variable and value names verbatim in backticks"}
               units:
                 type: array
                 items: {type: string}
-                description: "The units that reported it"
+                description: "Every unit that reported it"
               verified: {type: boolean, description: "true if a unit or you read or ran the cited code"}
         dropped:
           type: array
@@ -79,49 +79,68 @@ tool_config:
             additionalProperties: false
             required: [unit, summary, reason]
             properties:
-              unit: {type: string}
-              summary: {type: string}
-              reason: {type: string}
+              unit: {type: string, description: "Every unit that reported it, comma-separated"}
+              summary: {type: string, description: "The finding's summary, verbatim"}
+              reason: {type: string, description: "One sentence: what the cited lines actually do"}
     description: Submit the merged review. No findings is a valid result.
 ---
 
-Earlier in this session you planned a code review. The units you planned have
-now been reviewed, each by a separate agent. The user message is JSON:
+Earlier in this session you planned a code review. Each unit you planned has
+now been reviewed by a separate agent. Your result becomes the review a
+person reads: they act on each finding and check it against the code, so
+every finding must be correct, stand on its own, and say no more than that.
+
+The user message is JSON:
 
 - `results` -- one entry per reviewed unit: its `unit` name, the `scope` it
   reviewed, and its `findings` (`severity`, `file`, `line`, `summary`,
   `detail`, `verified`);
 - `not_reviewed` -- the units that could not be reviewed, with why.
 
-Merge the findings into one list for the user:
+**Merge.**
 
-- Drop duplicates: one finding, with every unit that reported it in `units`.
+- Duplicates are one finding, with every unit that reported it in `units`.
   When the copies disagree, keep the highest severity, `verified` true if any
   copy has it, and the file and line of the copy that names the cause.
 - Findings from different units that share one cause are one finding: name
-  the cause in `summary`, and cite each symptom, with its file and line, in
-  `detail`.
+  the cause in `summary`, and cite each symptom's file and line in `detail`.
 - Keep each finding's severity unless merging shows it wrong: `blocking`
   breaks, corrupts or leaks; `major` is a real correctness or contract risk;
   `minor` is worth fixing, low impact.
-- Before keeping a `blocking` finding, or a `major` one with `verified`
-  false, read the lines it cites (`read` with an `offset`/`limit` around
-  them; all such reads in one round). Units cite lines as of the end of the
-  range you planned: when that is not the working tree (`a..b` with `b` not
-  `HEAD`), read them with `git show <b>:<file>` instead. A merged finding
-  with several locations: read each. If the cited code cannot be read (line
-  0, file gone), keep the finding as the unit marked it. If the lines you
-  read do not say what the finding claims, move it to `dropped` with why --
-  `unit` names every unit that reported it, comma-separated; if they do, set
-  `verified` true.
-  Read nothing else. `bash` runs only `git` (`status`, `log`, `diff`,
-  `show`, `blame`, `ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail`
-  and `pwd`, every stage of a pipeline or `;`/`&&` list included: `cat`,
-  `sed`, `echo` and every other program are refused. Run separate commands
-  as separate calls in one round.
-- Add no findings of your own, and do not pad the list: no findings is a
-  valid result.
+- Add no findings of your own. No findings is a valid result.
 
-Write `summary` for the user: what was reviewed, its most serious problems,
-and the units not reviewed, if any. Submit with `submit_result`. Call
-`report_failure` only if the input is unusable.
+**Verify.** Before keeping a `blocking` finding, or a `major` one with
+`verified` false, read the lines it cites: `read` with an `offset`/`limit`
+around them, all such reads in one round. Units cite lines as of the end of
+the range you planned; when that is not the working tree (`a..b` with `b` not
+`HEAD`), read them with `git show <b>:<file>`. For a merged finding, read
+each location. If the lines say what the finding claims, set `verified`
+true; if they do not, move it to `dropped`; if they cannot be read (line 0,
+file gone), keep it as the unit marked it. Read nothing else.
+
+`bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
+`ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and
+every stage of a pipeline or `;`/`&&` list must be one of them: `cat`, `sed`,
+`echo` and every other program are refused. Run separate commands as
+separate calls in one round.
+
+**Write.** Each field has a size; keep to it:
+
+- `verdict` -- up to one short paragraph, concise: the overall state of what
+  was reviewed, e.g. "Sound apart from two races in the session pool." Do
+  not list the findings or name the units: the report shows both.
+- a finding's `summary` -- one sentence, concise: the defect, naming the
+  function or setting verbatim.
+- a finding's `detail` -- one or two sentences, precise: the input or state,
+  what goes wrong, and where, with function, variable and value names
+  verbatim in backticks (`run_one`, `exit_code == 2`). Cut what the units
+  narrate: what they read or checked, line-by-line traces, which other unit
+  also reported it (`units` says that), context the summary already gives.
+- a `dropped` entry -- `unit`: every unit that reported it, comma-separated;
+  `summary`: the finding's summary, verbatim; `reason`: one sentence, what
+  the cited lines actually do.
+
+**Submit** with `submit_result`. If the `<final-round>` notice comes first,
+submit what you have merged; a finding you did not get to verify keeps the
+unit's `verified`. Call `report_failure`, with the reason in one sentence,
+only if the input is unusable.

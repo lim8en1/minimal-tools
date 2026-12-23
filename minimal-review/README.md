@@ -29,8 +29,12 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    does not hold up. Skipped
    when no unit found anything; if it fails, findings are listed unmerged
    (exact duplicates removed).
-4. **Report** -- `<repo>/.minimal/code-reviews/<topic>.md` and a `.json`
-   beside it with the plan, each unit's brief, attempts, session ids and raw
+4. **Report** -- `<repo>/.minimal/code-reviews/<report_name>.md`: a one-line
+   header, a short verdict, the findings by severity (minor ones as one line
+   each), and coverage per file -- full, partial (what was and was not
+   reached), or not reviewed (why). `--full-report` adds minor findings'
+   detail, the reporting units, and what each unit checked. A `.json` beside
+   it always has all of that, with the plan, each unit's brief, attempts, session ids and raw
    result. stdout gets the report path and the blocking/major findings.
 
 ## Install
@@ -44,8 +48,10 @@ minimal-review --install-presets          # review-planner, review-merger -> ~/.
 `review-node` ships with minimal (seeded into the config dir from
 `bundled/agents/`). The presets go in the config dir, not the project's
 `.minimal/agents/`: a project-local preset may only narrow permissions, so its
-read-only bash allows would ask, and headless runs deny every ask. A running
-minimal server may need a restart to see newly installed presets.
+read-only bash allows would ask, and headless runs deny every ask. The
+minimal server caches a preset once it has resolved it: after updating one
+(`--install-presets --force`), restart the server, or it keeps running the old
+version.
 `--install-presets` never overwrites an edited copy unless `--force` (which
 keeps a `.bak`).
 
@@ -56,7 +62,7 @@ minimal-review                                   # "Review this repository."
 minimal-review main..HEAD
 minimal-review the uncommitted changes -j 2
 minimal-review "src/server for races and lock ordering" -n 8
-minimal-review --worker-model openrouter/cheap-model --planner-model anthropic/strong-model
+minimal-review --planner-model P/fast-model --worker-model P/smart-model --merger-model P/smart-model
 minimal-review --plan-only main..HEAD            # print the plan JSON, run nothing else
 ```
 
@@ -65,14 +71,16 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `-j, --concurrency N` | 4 | reviewers at once; they share one provider, so more mostly buys rate limits |
 | `-n, --max-units N` | 12 | most units in the plan; the rest is listed as left out |
 | `-m, --model P/M` | minimal's `default_model` | every node |
-| `--planner-model P/M` | `--model` | planning and the merge (the same session) |
+| `--planner-model P/M` | `--model` | planning; a fast model can do, but its unit intents are all a reviewer knows |
+| `--merger-model P/M` | `--model` | the merge: resumes the planner's session on this model |
 | `--worker-model P/M` | `--model` | the review-node workers |
 | `-C, --workdir DIR` | `.` | repository to review (its git root is used) |
-| `-o, --output PATH` | `.minimal/code-reviews/<topic>.md` | report path; never overwrites when defaulted |
+| `-o, --output PATH` | `.minimal/code-reviews/<report_name>.md` | report path; never overwrites when defaulted |
 | `--unit-timeout S` | none | cancel and split a unit that runs longer |
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |
 | `--plan-only` | | print the plan as JSON; run no reviewers |
+| `--full-report` | | put minor details, reporting units and per-unit checks in the markdown |
 | `--install-presets [--force]` | | install the presets and exit |
 | `--no-preset-check` | | skip checking the presets are in the config dir |
 | `-q, --quiet` | | no progress on stderr |

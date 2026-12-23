@@ -84,6 +84,6 @@ if agent == "review-merger":
         for f in r["findings"]:
             k = (f["file"], f["line"], f["summary"])
             seen.setdefault(k, {**f, "units": []})["units"].append(r["unit"])
-    out({"summary": "merged", "findings": list(seen.values()), "dropped": []}, resume or "S-x")
+    out({"verdict": "merged", "findings": list(seen.values()), "dropped": []}, resume or "S-x")
 
 fail(64, f"unknown agent {agent}")

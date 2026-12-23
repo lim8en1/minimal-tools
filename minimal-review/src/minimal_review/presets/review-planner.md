@@ -33,13 +33,13 @@ tool_config:
     output_schema:
       type: object
       additionalProperties: false
-      required: [topic, range, intent, units, left_out]
+      required: [report_name, range, purpose, units, left_out]
       properties:
-        topic: {type: string, description: "A few words in kebab-case naming what is reviewed, e.g. permission-rework"}
+        report_name: {type: string, description: "A few words in kebab-case naming the review; the report's file name, e.g. permission-rework"}
         range:
           type: string
           description: "The commit range every unit reviews (a..b, a...b, HEAD for uncommitted changes), or \"\" for the files as they are"
-        intent: {type: string, description: "What the reviewed change or code is for, in two or three sentences"}
+        purpose: {type: string, description: "One sentence, concise: what the reviewed change or code is for"}
         units:
           type: array
           items:
@@ -51,16 +51,16 @@ tool_config:
               paths:
                 type: array
                 items: {type: string}
-                description: "Repo-relative files or directories the reviewer reads"
+                description: "Repo-relative files or directories the reviewer reads; at least one"
               topics:
                 type: array
                 items: {type: string}
                 description: "What to look for: bugs, races, contracts, security, error handling, prompt quality, ..."
-              intent: {type: string, description: "What this code is for and what to judge it against; the reviewer knows nothing else"}
+              intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; the reviewer knows nothing else"}
         left_out:
           type: array
           items: {type: string}
-          description: "Paths or areas in the request that no unit covers, each with why; empty when none"
+          description: "One line per item: a path or area in scope that no unit covers, then why; empty when none"
     description: Submit the review plan.
 ---
 
@@ -97,39 +97,54 @@ of your context: the unit's `intent` and `paths` are all it knows.
    `ls-files`, `rev-parse`, `merge-base`, and `branch` with no arguments),
    `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and every stage of a pipeline
    or `;`/`&&` list must be one of them: `cd`, `cat`, `sed`, `grep`, `echo`
-   and every other program are refused there. Run separate commands as
-   separate calls in one round, not chained into one line.
+   and every other program are refused. Run separate commands as separate
+   calls in one round, not chained into one line.
 3. **Units.** A unit is a few files that change together -- a header, its
    implementation and their tests -- small enough for one reviewer to read in
    full: with a range, at most a few hundred changed lines; with `""`, at
    most about 1,500 lines of files. Split anything larger. Tests go in the
    unit of the code they test, docs with the code they describe. A file the
    range deletes gets no unit; it is reviewed in the unit of what replaced it.
-   Skip generated, vendored and lock files, and list them in `left_out`. When the scope has several
-   units, add one more for the contracts between them: its paths are the
-   shared headers and interfaces, and its intent names each contract -- who
-   produces what, who consumes it, what each side expects.
+   Generated, vendored and lock files get no unit; they go in `left_out`.
+
+   When the scope has several units, add one more for the contracts between
+   them: its paths are the shared headers and interfaces, and its intent
+   names each contract -- who produces what, who consumes it, what each side
+   expects.
 
    With range `HEAD`, a file `git status --short` marks `??` (new, untracked)
    has no diff for the reviewer to read: put it in a unit and say in that
    unit's intent that it is new and untracked and must be read whole.
 4. **Limit.** Plan at most `max_units` units, the contracts unit included;
    with room for only one or two, leave the contracts unit out and say so in
-   `left_out`. When the scope needs more, plan
-   the code that decides what is allowed, or touches the user's data, first,
-   and list the rest in `left_out` with why.
-5. **Briefs.** Each unit has at least one path; its `paths` are repo-relative and exist; with a range,
-   they are paths the range changes, plus any file named in the intent to
-   judge against. `topics` say what to look for -- `bugs` always; `contracts`,
-   `races`, `security`, `error handling` where they apply; `prompt quality`
-   for presets, skills, tool descriptions and other prompts. `intent` says
-   what the code is for and what correct behaviour looks like, in a few
-   sentences that stand on their own.
+   `left_out`. When the scope needs more, plan the code that decides what is
+   allowed, or touches the user's data, first, and put the rest in
+   `left_out`.
+5. **Briefs.** Each unit's fields:
+   - `name` -- a few words in kebab-case;
+   - `paths` -- at least one; repo-relative, and they exist; with a range,
+     paths the range changes, plus any file named in the intent to judge
+     against;
+   - `topics` -- `bugs` always; `contracts`, `races`, `security`, `error
+     handling` where they apply; `prompt quality` for presets, skills, tool
+     descriptions and other prompts;
+   - `intent` -- one paragraph, detailed: what the code is for and what
+     correct behaviour looks like, naming functions, types and invariants
+     verbatim in backticks, so it stands on its own.
 
-Submit with `submit_result`: `topic` names the review in a few kebab-case
-words; `intent` says what the reviewed change or code is for; `left_out`
-lists everything in scope that no unit covers, each with why -- empty when
-the units cover it all. If the request cannot be planned -- the range does not
-resolve, the paths it names do not exist, it does not ask for a review, or
-nothing in scope is left to review once generated, vendored and lock files are
-skipped -- call `report_failure` saying why.
+**Submit** with `submit_result`. The plan's own fields, each with its size:
+
+- `report_name` -- a few words in kebab-case naming the review; it becomes
+  the report's file name (`permission-rework`);
+- `range` -- as step 1 gives it;
+- `purpose` -- one sentence, concise: what the reviewed change or code is
+  for;
+- `left_out` -- one line per item: a path or area in scope that no unit
+  covers, then why (a lock file, over `max_units`); empty when the units
+  cover everything.
+
+If the `<final-round>` notice comes first, submit the plan you have and put
+what you did not map in `left_out`. If the request cannot be planned -- the
+range does not resolve, the paths it names do not exist, it does not ask for
+a review, or nothing in scope is left once generated, vendored and lock files
+are set aside -- call `report_failure` with the reason in one sentence.

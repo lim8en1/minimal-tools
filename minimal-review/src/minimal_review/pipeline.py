@@ -26,7 +26,8 @@ class Config:
     workdir: str
     concurrency: int = 4
     max_units: int = 12
-    planner_model: str | None = None  # planning and the merge (same session)
+    planner_model: str | None = None
+    merger_model: str | None = None  # resumes the planner's session on this model
     worker_model: str | None = None  # the review-node units
     unit_timeout: float | None = None
     retry_delay: float = 60.0
@@ -42,9 +43,9 @@ class PipelineError(Exception):
 
 @dataclass
 class Plan:
-    topic: str
+    report_name: str
     range: str
-    intent: str
+    purpose: str
     units: list[dict[str, Any]]
     left_out: list[str]
     session_id: str | None
@@ -88,9 +89,9 @@ async def plan(cfg: Config, request: str) -> Plan:
             left_out.append(f"{', '.join(u['paths'])}: over --max-units {cfg.max_units}")
         units = units[: cfg.max_units]
     p = Plan(
-        topic=slug(r.get("topic", "")),
+        report_name=slug(r.get("report_name", "")),
         range=r.get("range", ""),
-        intent=r.get("intent", ""),
+        purpose=r.get("purpose", ""),
         units=units,
         left_out=left_out,
         session_id=run.session_id,
@@ -244,7 +245,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
 
 @dataclass
 class Merged:
-    summary: str
+    verdict: str
     findings: list[dict[str, Any]]
     dropped: list[dict[str, Any]]
     by_model: bool  # False: the mechanical fallback
@@ -284,15 +285,15 @@ def mechanical_merge(outcomes: list[Outcome], note: str) -> Merged:
     reviewed = sum(o.reviewed for o in outcomes)
     failed = len(outcomes) - reviewed
     if findings:
-        summary = f"{len(findings)} findings ({', '.join(f'{v} {k}' for k, v in counts.items())}), not merged or re-checked."
+        verdict = f"{len(findings)} findings ({', '.join(f'{v} {k}' for k, v in counts.items())}), not merged or re-checked."
     elif not reviewed:
-        summary = "Nothing was reviewed: " + ("every unit failed." if failed else "the plan had no units.")
+        verdict = "Nothing was reviewed: " + ("every unit failed." if failed else "the plan had no units.")
     else:
-        summary = f"The {reviewed} reviewed units found no defects."
+        verdict = f"The {reviewed} reviewed units found no defects."
     if findings or reviewed:
         if failed:
-            summary += f" {failed} units were not reviewed; see below."
-    return Merged(summary, findings, [], by_model=False, note=note)
+            verdict += f" {failed} units were not reviewed; see below."
+    return Merged(verdict, findings, [], by_model=False, note=note)
 
 
 async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
@@ -302,7 +303,7 @@ async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
         return mechanical_merge(outcomes, "The planner's session id was not reported, so the findings were not merged.")
     cfg.log(f"merge: resuming planner session {the_plan.session_id}")
     run = await _run_with_retry(
-        cfg, "merge", MERGER, merge_input(outcomes), model=cfg.planner_model, resume=the_plan.session_id
+        cfg, "merge", MERGER, merge_input(outcomes), model=cfg.merger_model, resume=the_plan.session_id
     )
     if run.result is None:
         cfg.log(f"merge: failed (exit {run.exit_code}): {run.reason}; listing findings unmerged")
@@ -310,7 +311,7 @@ async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
     r = run.result
     cfg.log(f"merge: {len(r.get('findings', []))} findings, {len(r.get('dropped', []))} dropped")
     return Merged(
-        r.get("summary", ""),
+        r.get("verdict", ""),
         _sort_findings(list(r.get("findings", []))),
         list(r.get("dropped", [])),
         by_model=True,
