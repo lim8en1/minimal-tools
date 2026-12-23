@@ -155,7 +155,8 @@ def test_empty_plan_is_not_a_clean_review(env):
 def test_missing_minimal_binary(tmp_path, capsys):
     code = cli.main(["-q", "--no-preset-check", "--retry-delay", "0", "--minimal-bin", str(tmp_path / "nope"), "-C", str(tmp_path)])
     assert code == 1
-    assert "cannot run" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "cannot run" in err and "exit 127" in err
 
 
 def test_bad_minimal_bin_quoting(tmp_path, capsys):
@@ -205,3 +206,9 @@ def test_coverage_section(env):
     assert "- `fail.c` -- u02-f: reviewer reported failure: paths missing" in text
     # the follow-up reached partial-rest but listed it again as not covered
     assert "- `partial-rest` -- not reached by u04-p+rest" in text
+
+
+def test_output_json_never_clobbers(env, tmp_path):
+    _, _, _, out = env([unit("a", "a.c")], "-o", str(tmp_path / "out.json"))
+    assert (tmp_path / "out.json").read_text().startswith("# Review")  # the markdown, as asked
+    assert json.loads((tmp_path / "out.json.json").read_text())["findings"]

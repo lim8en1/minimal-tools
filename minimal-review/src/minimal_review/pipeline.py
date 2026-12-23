@@ -59,7 +59,7 @@ def slug(text: str, fallback: str = "review") -> str:
 async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[str, Any], **kw: Any) -> NodeRun:
     """One run, plus one relaunch on a provider/server error or a plugin stop."""
     run = await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
-    if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED):
+    if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED, node.CANNOT_RUN):
         return run
     if run.exit_code in (node.MODEL_ERROR, node.NO_SERVER):
         cfg.log(f"{label}: exit {run.exit_code} ({run.reason}); retrying in {cfg.retry_delay:.0f}s")
@@ -204,6 +204,8 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             give_up(unit, run, attempts, f"reviewer reported failure: {run.reason}")
         elif code == node.REJECTED:
             give_up(unit, run, attempts, f"brief rejected: {run.reason}")
+        elif code == node.CANNOT_RUN:
+            give_up(unit, run, attempts, run.reason)
         elif code in (node.TURN_CEILING, node.NO_RESULT, None):
             # Too big for one reviewer: split in two, launch each half once.
             halves = split_unit(unit, cfg.workdir, rng) if unit.can_split else None

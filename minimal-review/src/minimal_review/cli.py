@@ -100,7 +100,9 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.report_name}.md"
     if not args.output:
         md_path = report.unique_path(md_path)
-    json_path = md_path.with_suffix(".json")
+    # report.md -> report.json; any other name (out.json, out.txt) gets .json appended,
+    # so the JSON never overwrites the markdown or an unrelated <stem>.json.
+    json_path = md_path.with_suffix(".json") if md_path.suffix == ".md" else md_path.with_name(md_path.name + ".json")
     data = report.to_json(request, the_plan, outcomes, merged, date)
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)

@@ -75,7 +75,7 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `--merger-model P/M` | `--model` | the merge: resumes the planner's session on this model |
 | `--worker-model P/M` | `--model` | the review-node workers |
 | `-C, --workdir DIR` | `.` | repository to review (its git root is used) |
-| `-o, --output PATH` | `.minimal/code-reviews/<report_name>.md` | report path; never overwrites when defaulted |
+| `-o, --output PATH` | `.minimal/code-reviews/<report_name>.md` | report path; never overwrites when defaulted. The JSON goes beside it: `x.md` → `x.json`, any other name → `<name>.json` |
 | `--unit-timeout S` | none | cancel and split a unit that runs longer |
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |

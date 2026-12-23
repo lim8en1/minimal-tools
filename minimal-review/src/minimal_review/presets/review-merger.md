@@ -104,6 +104,9 @@ The user message is JSON:
   copy has it, and the file and line of the copy that names the cause.
 - Findings from different units that share one cause are one finding: name
   the cause in `summary`, and cite each symptom's file and line in `detail`.
+  It takes the file and line where the cause sits (else the first
+  symptom's), the highest severity among the symptoms, every reporting unit
+  in `units`, and `verified` true only if every symptom's copy has it.
 - Keep each finding's severity unless merging shows it wrong: `blocking`
   breaks, corrupts or leaks; `major` is a real correctness or contract risk;
   `minor` is worth fixing, low impact.
