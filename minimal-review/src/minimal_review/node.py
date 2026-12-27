@@ -117,6 +117,7 @@ async def run_node(
     model: str | None = None,
     resume: str | None = None,
     timeout: float | None = None,
+    group: str | None = None,
 ) -> NodeRun:
     """Run `preset` on `payload` in `cwd`; resume session `resume` if given."""
     argv = [*minimal_cmd]
@@ -125,6 +126,8 @@ async def run_node(
     argv += ["--agent", preset, "-p", "-", "--output-format", "result"]
     if model:
         argv += ["--model", model]
+    if group:
+        argv += ["--group", group]
 
     # A dict is the node's JSON input; a string is a follow-up turn's text, sent as is.
     # Encoded before the child exists: a bad payload leaks nothing.

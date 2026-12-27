@@ -12,17 +12,44 @@ import time
 from pathlib import Path
 
 argv = sys.argv[1:]
-agent = argv[argv.index("--agent") + 1]
-resume = argv[argv.index("--resume") + 1] if "--resume" in argv else None
-model = argv[argv.index("--model") + 1] if "--model" in argv else None
+state = Path(os.environ["FAKE_DIR"])
+
+
+def log_call(entry):
+    with (state / "calls.jsonl").open("a") as f:
+        f.write(json.dumps(entry) + "\n")
+
+
+def flag(name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+# `minimal group create|rename|finish`, as the session-groups design specifies.
+# FAKE_NO_GROUPS: an old minimal, which rejects the subcommand and the flag.
+if os.environ.get("FAKE_NO_GROUPS") and ("group" in argv[:1] or "--group" in argv):
+    print("unexpected argument: " + ("group" if argv[0] == "group" else "--group"), file=sys.stderr)
+    sys.exit(64)
+if argv[:1] == ["group"]:
+    log_call({"agent": "group", "args": argv[1:]})
+    if os.environ.get("FAKE_GROUP_FAIL"):
+        print("group store unavailable", file=sys.stderr)
+        sys.exit(70)
+    sub = argv[1]
+    if sub == "create":
+        print(json.dumps({"id": "01GROUPULID", "name": "minimal-review-2026-12-27", "project": os.getcwd()}))
+    elif sub == "rename":
+        print(json.dumps({"id": argv[2], "name": argv[3] + "-7k2q", "project": os.getcwd()}))  # collision suffix
+    sys.exit(0)
+
+agent = flag("--agent")
+resume = flag("--resume")
+model = flag("--model")
 text = sys.stdin.read()
 try:
     payload = json.loads(text)
 except json.JSONDecodeError:
     payload = text  # a follow-up turn's text, e.g. the plan repair
-state = Path(os.environ["FAKE_DIR"])
-with (state / "calls.jsonl").open("a") as f:
-    f.write(json.dumps({"agent": agent, "resume": resume, "model": model, "input": payload}) + "\n")
+log_call({"agent": agent, "resume": resume, "model": model, "group": flag("--group"), "input": payload})
 
 
 def out(result, session, code=0):

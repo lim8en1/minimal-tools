@@ -30,6 +30,7 @@ class Config:
     planner_model: str | None = None
     merger_model: str | None = None  # resumes the planner's session on this model
     worker_model: str | None = None  # the review-node units
+    group_id: str | None = None  # every run joins this session group
     unit_timeout: float | None = None
     retry_delay: float = 60.0
     log: Callable[[str], None] = lambda msg: print(msg, file=sys.stderr, flush=True)
@@ -74,6 +75,7 @@ async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[st
     Not on exit 8: a plugin stopped the run -- a spend limit, a looping
     response -- and a relaunch would meet the same stop after spending again.
     """
+    kw.setdefault("group", cfg.group_id)
     run = await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
     if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED, node.CANNOT_RUN, node.STOPPED):
         return run
@@ -261,6 +263,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
                 cwd=cfg.workdir,
                 model=cfg.worker_model,
                 timeout=cfg.unit_timeout,
+                group=cfg.group_id,
             )
         attempts.append({"exit_code": run.exit_code, "session_id": run.session_id, "reason": run.reason if run.result is None else ""})
         finished += 1

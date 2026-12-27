@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, pipeline, presets, report
+from . import __version__, groups, pipeline, presets, report
 
 DEFAULT_REQUEST = "Review this repository."
 
@@ -74,6 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also put minor findings' detail, reporting units and each unit's checks in the markdown "
                    "(the .json always has them)")
     p.add_argument("--plan-only", action="store_true", help="print the plan as JSON and stop")
+    p.add_argument("--no-group", action="store_true",
+                   help="do not put the review's sessions in a minimal session group")
+    p.add_argument("--retention", default="runs", metavar="CLASS",
+                   help="retention class of the session group (default: runs)")
     p.add_argument("--minimal-bin", default=os.environ.get("MINIMAL_BIN", "minimal"),
                    help="the minimal command, shell-split (default: $MINIMAL_BIN or 'minimal')")
     p.add_argument("--install-presets", action="store_true",
@@ -94,8 +98,12 @@ def _repo_root(workdir: str) -> str:
         return str(Path(workdir).resolve())
 
 
-async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> int:
+async def _run(
+    args: argparse.Namespace, cfg: pipeline.Config, request: str, group: groups.Group | None, written: list[Path]
+) -> int:
     the_plan = await pipeline.plan(cfg, request)
+    if group:
+        groups.rename(cfg.minimal_cmd, cfg.workdir, group, the_plan.report_name, cfg.log)
     if args.plan_only:
         print(json.dumps({k: v for k, v in the_plan.__dict__.items() if k != "scope"}, indent=2))
         return EXIT_OK
@@ -116,6 +124,8 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     # so the JSON never overwrites the markdown or an unrelated <stem>.json.
     json_path = md_path.with_suffix(".json") if md_path.suffix == ".md" else md_path.with_name(md_path.name + ".json")
     data = report.to_json(request, the_plan, outcomes, merged, date, snapshot)
+    if group:
+        data["group"] = {"id": group.id, "name": group.name}
     target = md_path
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,6 +135,7 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
         )
         target = json_path
         json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        written.append(md_path)
     except OSError as e:
         # Do not lose a finished review to a bad path: the JSON goes to stdout.
         print(f"minimal-review: cannot write {target}: {e}; the review follows as JSON", file=sys.stderr)
@@ -208,14 +219,25 @@ def main(argv: list[str] | None = None) -> int:
         log=log,
     )
     request = " ".join(args.request).strip() or DEFAULT_REQUEST
+    group = None if args.no_group else groups.create(cfg.minimal_cmd, cfg.workdir, args.retention, log)
+    cfg.group_id = group.id if group else None
+    written: list[Path] = []
+    code = EXIT_FAILED
     try:
-        return asyncio.run(_run(args, cfg, request))
+        code = asyncio.run(_run(args, cfg, request, group, written))
     except pipeline.PipelineError as e:
         print(f"minimal-review: {e}", file=sys.stderr)
-        return EXIT_FAILED
+        code = EXIT_FAILED
     except KeyboardInterrupt:
         print("minimal-review: interrupted", file=sys.stderr)
-        return EXIT_INTERRUPTED
+        code = EXIT_INTERRUPTED
+    finally:
+        # Every way out closes the group, so the server never waits on it.
+        if group:
+            status = {EXIT_OK: "ok", EXIT_PARTIAL: "partial"}.get(code, "failed")
+            output = str(written[0].resolve()) if written else None
+            groups.finish(cfg.minimal_cmd, cfg.workdir, group, status, output, log)
+    return code
 
 
 if __name__ == "__main__":

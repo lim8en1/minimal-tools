@@ -35,7 +35,9 @@ def env(tmp_path, monkeypatch):
             "--minimal-bin", f"{sys.executable} {FAKE}",
             "-C", str(repo), "-o", str(out), *extra,
         ])
-        calls = [json.loads(ln) for ln in (state / "calls.jsonl").read_text().splitlines()]
+        all_calls = [json.loads(ln) for ln in (state / "calls.jsonl").read_text().splitlines()]
+        run.group_calls = [c["args"] for c in all_calls if c["agent"] == "group"]
+        calls = [c for c in all_calls if c["agent"] != "group"]
         data = json.loads(out.with_suffix(".json").read_text()) if out.with_suffix(".json").exists() else None
         return code, calls, data, out
 
@@ -444,3 +446,49 @@ def test_notice_lines_stay_out_of_reasons():
     from minimal_review.node import NodeRun
     run = NodeRun(7, None, "[session S]\nnotice: project-local 1 instructions file ... /trust-directory\nfailed: no such path\n", "S")
     assert run.reason == "failed: no such path"
+
+
+def test_group_lifecycle(env):
+    code, calls, data, out = env([unit("a", "a.c"), unit("b", "b.c")])
+    assert code == 0
+    create, rename, finish = env.group_calls
+    assert create == ["create", "--tool", "minimal-review", "--json", "--retention", "runs"]
+    assert rename == ["rename", "01GROUPULID", "test-topic", "--json"]
+    assert finish == ["finish", "01GROUPULID", "--status", "ok", "--output", str(out.resolve())]
+    # every run joins by id, the merge resume included
+    assert {c["group"] for c in calls} == {"01GROUPULID"}
+    assert {c["agent"] for c in calls} == {"review-planner", "review-node", "review-merger"}
+    # the name the server reported (with its collision suffix) is the one recorded
+    assert data["group"] == {"id": "01GROUPULID", "name": "test-topic-7k2q"}
+
+
+def test_group_status_follows_exit_code(env, monkeypatch):
+    code, *_ = env([unit("a", "a.c"), unit("f", "fail.c")])
+    assert code == 3 and env.group_calls[-1][:4] == ["finish", "01GROUPULID", "--status", "partial"]
+    monkeypatch.setenv("FAKE_PLAN_FAIL", "1")
+    code, *_ = env([])
+    assert code == 1 and env.group_calls[-1] == ["finish", "01GROUPULID", "--status", "failed"]  # no report
+
+
+def test_old_minimal_runs_ungrouped(env, monkeypatch):
+    monkeypatch.setenv("FAKE_NO_GROUPS", "1")
+    code, calls, data, _ = env([unit("a", "a.c")])
+    assert code == 0 and env.group_calls == []
+    assert {c["group"] for c in calls} == {None} and "group" not in data
+
+
+def test_group_errors_never_fail_the_review(env, monkeypatch):
+    monkeypatch.setenv("FAKE_GROUP_FAIL", "1")
+    code, calls, _, _ = env([unit("a", "a.c")])
+    assert code == 0 and {c["group"] for c in calls} == {None}
+
+
+def test_no_group_flag(env):
+    code, calls, _, _ = env([unit("a", "a.c")], "--no-group")
+    assert code == 0 and env.group_calls == [] and {c["group"] for c in calls} == {None}
+
+
+def test_plan_only_finishes_its_group(env):
+    env([unit("a", "a.c")], "--plan-only")
+    assert [c[0] for c in env.group_calls] == ["create", "rename", "finish"]
+    assert env.group_calls[-1][3] == "ok"

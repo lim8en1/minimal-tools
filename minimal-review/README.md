@@ -52,6 +52,18 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    it always has all of that, with the plan, each unit's brief, attempts, session ids and raw
    result. stdout gets the report path and the blocking/major findings.
 
+### Session groups
+
+On a minimal with session groups, a review's sessions -- the planner, every
+node, the merge -- form one group, shown as one row in the session picker:
+`minimal group create --tool minimal-review --retention runs` before
+planning, `--group <id>` on every run, `minimal group rename` to the plan's
+`report_name` once it is known, and `minimal group finish --status
+ok|partial|failed --output <report.md>` on every way out, an interrupt
+included. Grouping is best effort: a minimal without groups runs the review
+ungrouped, and a group error is a warning, never a failed review.
+`--no-group` turns it off; `--retention CLASS` sets the group's class.
+
 ## Install
 
 ```sh
@@ -93,6 +105,8 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `-o, --output PATH` | `.minimal/code-reviews/<YYYYMMDD>/<report_name>.md` | report path; never overwrites when defaulted. The JSON goes beside it: `x.md` → `x.json`, any other name → `<name>.json` |
 | `--unit-timeout S` | none | cancel and split a unit that runs longer |
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
+| `--no-group` | | do not group the review's sessions |
+| `--retention CLASS` | `runs` | retention class of the session group |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |
 | `--plan-only` | | print the plan as JSON; run no reviewers |
 | `--full-report` | | put minor details, reporting units and per-unit checks in the markdown |
