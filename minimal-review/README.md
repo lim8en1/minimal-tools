@@ -31,8 +31,8 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    (exact duplicates removed).
 4. **Report** -- `<repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md`: a one-line
    header, a short verdict, the findings by severity (minor ones as one line
-   each), and coverage per file -- full, partial (what was and was not
-   reached), or not reviewed (why). `--full-report` adds minor findings'
+   each), and coverage per file -- full, partial (a directory: the files
+   not reached), or not reviewed (why). `--full-report` adds minor findings'
    detail, the reporting units, and what each unit checked. A `.json` beside
    it always has all of that, with the plan, each unit's brief, attempts, session ids and raw
    result. stdout gets the report path and the blocking/major findings.

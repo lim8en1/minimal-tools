@@ -41,9 +41,11 @@ def _unit_order(o: Outcome) -> tuple[int, str]:
 def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
     """Each path's best status across the units that had it, and why when not full.
 
-    full: a unit reviewed it to the end. partial: its unit submitted on the
-    last round, or (a directory) some files under it were not reached.
-    not reviewed: its unit failed, or no unit -- follow-ups included -- got to it.
+    full: a unit reviewed it. partial: a directory some files under it were
+    not reached in. not reviewed: its unit failed, or no unit -- follow-ups
+    included -- got to it. Only `not_covered` says what a unit did not reach:
+    a unit that submits on its last round lists there what it did not get
+    to, so the rest of its paths are full (its exit code stays in the JSON).
     Outcomes are taken in unit order, so the result does not depend on which
     unit finished first; on a tie the later unit (a half, a follow-up) wins.
     """
@@ -73,9 +75,6 @@ def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
             if inside:
                 if put(path, PARTIAL, ""):
                     unreached[path] = inside
-            elif o.exit_code == 2:
-                checked = "; ".join(r.get("checked") or []) or "nothing listed"
-                put(path, PARTIAL, f"{o.unit.id} stopped on its last round; checked: {checked}")
             else:
                 put(path, FULL, "")
 

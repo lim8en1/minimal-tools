@@ -202,8 +202,10 @@ def test_full_report(env):
 def test_coverage_section(env):
     _, _, _, out = env([unit("a", "a.c"), unit("f", "fail.c"), unit("c", "ceiling.c"), unit("p", "partial.c")])
     text = out.read_text().split("## Coverage", 1)[1]
-    assert "**Full:** `a.c`, `partial.c`" in text  # partial.c itself was covered; its leftover was not
-    assert "- `ceiling.c` -- u03-c stopped on its last round; checked: read ceiling.c" in text
+    # partial.c itself was covered (its leftover was not); ceiling.c's unit submitted
+    # on its last round with nothing in not_covered, so it reached the file
+    assert "**Full:** `a.c`, `ceiling.c`, `partial.c`" in text
+    assert "last round" not in text and "checked:" not in text
     assert "- `fail.c` -- u02-f: reviewer reported failure: paths missing" in text
     # the follow-up reached partial-rest but listed it again as not covered
     assert "- `partial-rest` -- not reached by u04-p+rest" in text
