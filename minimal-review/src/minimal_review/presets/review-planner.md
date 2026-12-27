@@ -91,14 +91,20 @@ of your context: the unit's `intent` and `paths` are all it knows.
    <range>` (for `HEAD`: `git status --short` and `git diff --stat HEAD`).
    With `""`: `git ls-files`, then `wc -l` on the files in scope. Read only
    what you need to split the scope and write the intents: a README, the
-   headers, commit messages. Make every call you already know you need in the
-   same round.
+   headers, the diff hunks, commit messages -- not implementations in full;
+   the reviewers read those. Make every call you already know you need in the
+   same round. Mapping is done when you can put every path in scope in a
+   unit or in `left_out` and write each unit's intent: then submit.
+
+   View a file with the `read` tool, an `offset`/`limit` for a stretch of it,
+   and a file at another commit with `git show <commit>:<path>`; search with
+   the `grep` tool.
 
    `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
    `ls-files`, `rev-parse`, `merge-base`, and `branch` with no arguments),
    `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and every stage of a pipeline
-   or `;`/`&&` list must be one of them: `cd`, `cat`, `sed`, `grep`, `echo`
-   and every other program are refused. Run separate commands as separate
+   or `;`/`&&` list must be one of them: `cd`, `cat`, `sed`, `grep`, `echo`,
+   `python3` and every other program are refused. Run separate commands as separate
    calls in one round, not chained into one line.
 3. **Units.** A unit is a few files that change together -- a header, its
    implementation and their tests -- small enough for one reviewer to read in
@@ -132,8 +138,9 @@ of your context: the unit's `intent` and `paths` are all it knows.
      handling` where they apply; `prompt quality` for presets, skills, tool
      descriptions and other prompts;
    - `intent` -- one paragraph, detailed: what the code is for and what
-     correct behaviour looks like, naming functions, types and invariants
-     verbatim in backticks, so it stands on its own.
+     correct behaviour looks like, naming verbatim in backticks the functions,
+     types and invariants the headers and diffs you read show, so it stands
+     on its own.
 
 **Submit** with `submit_result`. The plan's own fields, each with its size:
 
