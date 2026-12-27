@@ -52,7 +52,7 @@ tool_config:
       properties:
         verdict:
           type: string
-          description: "Up to one short paragraph, concise: the overall state of what was reviewed. Not a list of the findings"
+          description: "Up to one short paragraph, concise: the overall state of what was reviewed, and what part was not reviewed, if any. Not a list of the findings"
         findings:
           type: array
           description: "The merged findings; empty when there are none"
@@ -70,23 +70,29 @@ tool_config:
                 type: array
                 items: {type: string}
                 description: "Every unit that reported it"
-              verified: {type: boolean, description: "true if a unit or you read or ran the cited code"}
+              verified: {type: boolean, description: "true if a unit or you read the cited code"}
         dropped:
           type: array
           description: "Findings removed because the cited code does not say what they claim; not duplicates"
           items:
             type: object
             additionalProperties: false
-            required: [unit, summary, reason]
+            required: [units, summary, reason]
             properties:
-              unit: {type: string, description: "Every unit that reported it, comma-separated"}
+              units:
+                type: array
+                items: {type: string}
+                description: "Every unit that reported it"
               summary: {type: string, description: "The finding's summary, verbatim"}
               reason: {type: string, description: "One sentence: what the cited lines actually do"}
     description: Submit the merged review. No findings is a valid result.
 ---
 
-Earlier in this session you planned a code review. Each unit you planned has
-now been reviewed by a separate agent. Your result becomes the review a
+Earlier in this session you planned a code review. The units you planned have
+now been reviewed, each by a separate agent. A unit too big for one reviewer
+was split into halves (`u02-name.1`, `u02-name.2`), and paths a reviewer did
+not reach went to a follow-up unit (`u04-name+rest`); the input uses these
+ids. Your result becomes the review a
 person reads: they act on each finding and check it against the code, so
 every finding must be correct, stand on its own, and say no more than that.
 
@@ -101,7 +107,8 @@ The user message is JSON:
 
 - Duplicates are one finding, with every unit that reported it in `units`.
   When the copies disagree, keep the highest severity, `verified` true if any
-  copy has it, and the file and line of the copy that names the cause.
+  copy has it, the file and line most copies cite, and the clearest
+  `summary` and `detail` among them, rewritten to the sizes under **Write**.
 - Findings from different units that share one cause are one finding: name
   the cause in `summary`, and cite each symptom's file and line in `detail`.
   It takes the file and line where the cause sits (else the first
@@ -115,8 +122,8 @@ The user message is JSON:
 **Verify.** Before keeping a `blocking` finding, or a `major` one with
 `verified` false, read the lines it cites: `read` with an `offset`/`limit`
 around them, all such reads in one round. Units cite lines as of the end of
-the range you planned; when that is not the working tree (`a..b` with `b` not
-`HEAD`), read them with `git show <b>:<file>`. For a merged finding, read
+the range you planned; when that is not the working tree (a range `a..b` or
+`a...b` whose end `b` is not `HEAD`), read them with `git show <b>:<file>`. For a merged finding, read
 each location. If the lines say what the finding claims, set `verified`
 true; if they do not, move it to `dropped`; if they cannot be read (line 0,
 file gone), keep it as the unit marked it. Read nothing else.
@@ -131,7 +138,9 @@ separate calls in one round.
 
 - `verdict` -- up to one short paragraph, concise: the overall state of what
   was reviewed, e.g. "Sound apart from two races in the session pool." Do
-  not list the findings or name the units: the report shows both.
+  not list the findings: the report shows them. When `not_reviewed` is not
+  empty, say which part of the code that leaves unreviewed, by area, not by
+  unit id: the reader does not know the ids.
 - a finding's `summary` -- one sentence, concise: the defect, naming the
   function or setting verbatim.
 - a finding's `detail` -- one or two sentences, precise: the input or state,
@@ -139,8 +148,8 @@ separate calls in one round.
   verbatim in backticks (`run_one`, `exit_code == 2`). Cut what the units
   narrate: what they read or checked, line-by-line traces, which other unit
   also reported it (`units` says that), context the summary already gives.
-- a `dropped` entry -- `unit`: every unit that reported it, comma-separated;
-  `summary`: the finding's summary, verbatim; `reason`: one sentence, what
+- a `dropped` entry -- `units`: every unit that reported it; `summary`: the
+  finding's summary, verbatim; `reason`: one sentence, what
   the cited lines actually do.
 
 **Submit** with `submit_result`. If the `<final-round>` notice comes first,

@@ -62,10 +62,10 @@ async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[st
     if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED, node.CANNOT_RUN):
         return run
     if run.exit_code in (node.MODEL_ERROR, node.NO_SERVER):
-        cfg.log(f"{label}: exit {run.exit_code} ({run.reason}); retrying in {cfg.retry_delay:.0f}s")
+        cfg.log(f"{label}: {node.describe_exit(run.exit_code)} ({run.reason}); retrying in {cfg.retry_delay:.0f}s")
         await asyncio.sleep(cfg.retry_delay)
     else:
-        cfg.log(f"{label}: exit {run.exit_code} ({run.reason}); retrying")
+        cfg.log(f"{label}: {node.describe_exit(run.exit_code)} ({run.reason}); retrying")
     return await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
 
 
@@ -75,7 +75,7 @@ async def plan(cfg: Config, request: str) -> Plan:
         cfg, "plan", PLANNER, {"request": request, "max_units": cfg.max_units}, model=cfg.planner_model
     )
     if run.result is None:
-        raise PipelineError(f"planning failed (exit {run.exit_code}): {run.reason}")
+        raise PipelineError(f"planning failed ({node.describe_exit(run.exit_code)}): {run.reason}")
     r = run.result
     units, left_out = [], list(r.get("left_out", []))
     for u in r.get("units", []):
@@ -209,7 +209,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
         elif code in (node.TURN_CEILING, node.NO_RESULT, None):
             # Too big for one reviewer: split in two, launch each half once.
             halves = split_unit(unit, cfg.workdir, rng) if unit.can_split else None
-            what = "timed out" if run.timed_out else f"exit {code}"
+            what = "timed out" if run.timed_out else node.describe_exit(code)
             if halves:
                 cfg.log(f"{unit.id}: {what} without a result; splitting into {', '.join(h.id for h in halves)}")
                 for h in halves:
@@ -220,10 +220,10 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             unit.retries -= 1
             # A provider outage or rate limit meets an immediate retry again.
             delay = cfg.retry_delay if code in (node.MODEL_ERROR, node.NO_SERVER) else 0.0
-            cfg.log(f"{unit.id}: exit {code} ({run.reason}); relaunching" + (f" in {delay:.0f}s" if delay else ""))
+            cfg.log(f"{unit.id}: {node.describe_exit(code)} ({run.reason}); relaunching" + (f" in {delay:.0f}s" if delay else ""))
             submit(unit, delay, attempts)
         else:
-            give_up(unit, run, attempts, f"failed twice, last exit {code}: {run.reason}")
+            give_up(unit, run, attempts, f"failed twice, last {node.describe_exit(code)}: {run.reason}")
 
     for i, u in enumerate(the_plan.units, 1):
         submit(Unit(f"u{i:02d}-{slug(u.get('name', ''), 'unit')}", list(u["paths"]), list(u.get("topics") or ["bugs"]), u.get("intent", "")))
@@ -308,8 +308,8 @@ async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
         cfg, "merge", MERGER, merge_input(outcomes), model=cfg.merger_model, resume=the_plan.session_id
     )
     if run.result is None:
-        cfg.log(f"merge: failed (exit {run.exit_code}): {run.reason}; listing findings unmerged")
-        return mechanical_merge(outcomes, f"The merge step failed (exit {run.exit_code}: {run.reason}); findings are listed as the units reported them.")
+        cfg.log(f"merge: failed ({node.describe_exit(run.exit_code)}): {run.reason}; listing findings unmerged")
+        return mechanical_merge(outcomes, f"The merge step failed ({node.describe_exit(run.exit_code)}: {run.reason}); findings are listed as the units reported them.")
     r = run.result
     cfg.log(f"merge: {len(r.get('findings', []))} findings, {len(r.get('dropped', []))} dropped")
     return Merged(

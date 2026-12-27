@@ -89,6 +89,7 @@ def test_failures_retries_splits_and_followups(env):
     assert not units["u06-brk"]["reviewed"] and "failed twice" in units["u06-brk"]["reason"]
     # 7 and 65 are not retried
     assert sum(c["input"].get("paths") == ["fail.c"] for c in calls) == 1
+    assert sum(c["input"].get("paths") == ["reject.c"] for c in calls) == 1
 
 
 def test_unsplittable_too_big_unit(env):
@@ -212,3 +213,62 @@ def test_output_json_never_clobbers(env, tmp_path):
     _, _, _, out = env([unit("a", "a.c")], "-o", str(tmp_path / "out.json"))
     assert (tmp_path / "out.json").read_text().startswith("# Review")  # the markdown, as asked
     assert json.loads((tmp_path / "out.json.json").read_text())["findings"]
+
+
+def _outcome(uid, paths, result=None, exit_code=0, reason=""):
+    from minimal_review.pipeline import Outcome, Unit
+    return Outcome(Unit(uid, paths, ["bugs"], ""), result, exit_code, reason)
+
+
+def _res(not_covered=()):
+    return {"scope": "", "checked": [], "not_covered": list(not_covered), "findings": []}
+
+
+def test_coverage_directory_and_order():
+    from minimal_review.report import file_coverage
+    parent = _outcome("u01-src", ["src"], _res(["src/a.c", "src/b.c"]))
+    follow = _outcome("u01-src+rest", ["src/a.c", "src/b.c"], _res(["src/b.c"]))
+    # completion order must not matter
+    for outcomes in ([parent, follow], [follow, parent]):
+        cov = file_coverage(outcomes)
+        assert cov["src/a.c"][0] == "full"
+        assert cov["src"] == ("partial", "not reached: `src/b.c`")  # only what is still missing
+        assert cov["src/b.c"] == ("not reviewed", "not reached by u01-src+rest")
+    cov = file_coverage([parent, _outcome("u01-src+rest", ["src/a.c", "src/b.c"], _res())])
+    assert cov["src"] == ("full", "")
+
+
+def test_failed_unit_shown_when_its_paths_were_covered():
+    from minimal_review.pipeline import Merged, Plan
+    from minimal_review.report import render_markdown
+    outcomes = [_outcome("u01-a", ["a.c"], _res()), _outcome("u02-contracts", ["a.c"], None, 7, "boom")]
+    md = render_markdown("r", Plan("t", "", "", [], [], None), outcomes, Merged("", [], [], True), "d")
+    assert "- u02-contracts -- boom" in md
+
+
+def test_parse_result_skips_trailing_noise():
+    from minimal_review.node import _parse_result
+    assert _parse_result('{"a": 1}\nsome warning\n') == {"a": 1}
+    assert _parse_result("no json here") is None
+
+
+@pytest.mark.parametrize("flag,value", [("--unit-timeout", "nan"), ("--unit-timeout", "inf"), ("--retry-delay", "-1")])
+def test_bad_numbers_are_usage_errors(flag, value):
+    with pytest.raises(SystemExit) as e:
+        cli.main([flag, value, "--no-preset-check"])
+    assert e.value.code == 2
+
+
+def test_force_install_keeps_every_backup(tmp_path, monkeypatch):
+    from minimal_review import presets
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path))
+    agents = tmp_path / "agents"
+    presets.install()
+    for edit in ("first edit", "second edit"):
+        (agents / "review-planner.md").write_text(edit)
+        presets.install(force=True)
+    assert (agents / "review-planner.md.bak").read_text() == "first edit"
+    assert (agents / "review-planner.md.bak.2").read_text() == "second edit"
+    (agents / "review-merger.md").write_bytes(b"\xff\xfe")
+    errors, _ = presets.check()
+    assert any("cannot be read" in e for e in errors)

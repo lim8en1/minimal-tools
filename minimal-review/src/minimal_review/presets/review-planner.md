@@ -85,7 +85,8 @@ of your context: the unit's `intent` and `paths` are all it knows.
    - the whole repository, directories or topics, with no change named, as
      `""`: the reviewers read the files as they are.
 
-   Reviewers run `git diff <range> -- <path>`, so the range must work there.
+   With a range, reviewers run `git diff <range> -- <path>`, so it must work
+   there; with `""` they read the files whole.
 2. **Map.** With a range: `git diff --stat <range>` and `git log --oneline
    <range>` (for `HEAD`: `git status --short` and `git diff --stat HEAD`).
    With `""`: `git ls-files`, then `wc -l` on the files in scope. Read only
@@ -102,7 +103,9 @@ of your context: the unit's `intent` and `paths` are all it knows.
 3. **Units.** A unit is a few files that change together -- a header, its
    implementation and their tests -- small enough for one reviewer to read in
    full: with a range, at most a few hundred changed lines; with `""`, at
-   most about 1,500 lines of files. Split anything larger. Tests go in the
+   most about 1,500 lines of files. Split anything larger. A single file
+   over the limit cannot be split: make it a unit of its own, and name in its
+   intent the functions or sections that matter most. Tests go in the
    unit of the code they test, docs with the code they describe. A file the
    range deletes gets no unit; it is reviewed in the unit of what replaced it.
    Generated, vendored and lock files get no unit; they go in `left_out`.

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import shlex
 import subprocess
@@ -34,8 +35,15 @@ def _positive_int(s: str) -> int:
 
 def _positive_float(s: str) -> float:
     v = float(s)
-    if v <= 0:
-        raise argparse.ArgumentTypeError("must be positive")
+    if not math.isfinite(v) or v <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return v
+
+
+def _non_negative_float(s: str) -> float:
+    v = float(s)
+    if not math.isfinite(v) or v < 0:
+        raise argparse.ArgumentTypeError("must be zero or a positive number")
     return v
 
 
@@ -60,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<report_name>.md; a .json is written beside it)")
     p.add_argument("--unit-timeout", type=_positive_float, metavar="SECONDS",
                    help="cancel a reviewer after this long and split its unit (default: none)")
-    p.add_argument("--retry-delay", type=float, default=60.0, metavar="SECONDS",
+    p.add_argument("--retry-delay", type=_non_negative_float, default=60.0, metavar="SECONDS",
                    help="wait before relaunching after a provider or server error (default 60)")
     p.add_argument("--full-report", action="store_true",
                    help="also put minor findings' detail, reporting units and each unit's checks in the markdown "

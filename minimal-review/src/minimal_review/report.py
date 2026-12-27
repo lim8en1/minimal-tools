@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from pathlib import Path
 from typing import Any
 
@@ -31,21 +32,32 @@ def _under(path: str, base: str) -> bool:
     return path == base or path.startswith(base + "/")
 
 
+def _unit_order(o: Outcome) -> tuple[int, str]:
+    """u02 < u02.1 < u02+rest < u10: a unit before its halves and follow-up."""
+    m = re.match(r"u(\d+)", o.unit.id)
+    return (int(m.group(1)) if m else 0, o.unit.id)
+
+
 def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
     """Each path's best status across the units that had it, and why when not full.
 
     full: a unit reviewed it to the end. partial: its unit submitted on the
     last round, or (a directory) some files under it were not reached.
     not reviewed: its unit failed, or no unit -- follow-ups included -- got to it.
+    Outcomes are taken in unit order, so the result does not depend on which
+    unit finished first; on a tie the later unit (a half, a follow-up) wins.
     """
     best: dict[str, tuple[str, str]] = {}
+    unreached: dict[str, list[str]] = {}  # directory -> files under it its unit did not reach
 
-    def put(path: str, status: str, why: str) -> None:
-        # On a tie the later outcome wins: a follow-up finishes after its unit.
+    def put(path: str, status: str, why: str) -> bool:
         if path not in best or _RANK[status] <= _RANK[best[path][0]]:
             best[path] = (status, why)
+            unreached.pop(path, None)
+            return True
+        return False
 
-    for o in outcomes:
+    for o in sorted(outcomes, key=_unit_order):
         if not o.reviewed:
             for path in o.unit.paths:
                 put(path, NOT_REVIEWED, f"{o.unit.id}: {o.reason}")
@@ -59,12 +71,18 @@ def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
                 continue
             inside = [x for x in missed if _under(x, path)]
             if inside:
-                put(path, PARTIAL, "not reached: " + ", ".join(_code(x) for x in inside))
+                if put(path, PARTIAL, ""):
+                    unreached[path] = inside
             elif o.exit_code == 2:
                 checked = "; ".join(r.get("checked") or []) or "nothing listed"
                 put(path, PARTIAL, f"{o.unit.id} stopped on its last round; checked: {checked}")
             else:
                 put(path, FULL, "")
+
+    # A directory is partial only for the files under it that nothing reached.
+    for path, inside in unreached.items():
+        still = [x for x in inside if best.get(x, (NOT_REVIEWED, ""))[0] != FULL]
+        best[path] = (PARTIAL, "not reached: " + ", ".join(_code(x) for x in still)) if still else (FULL, "")
     return best
 
 
@@ -124,6 +142,13 @@ def render_markdown(
                 w(f"**{status.capitalize()}:**\n")
                 out.extend(f"- {_code(path)} -- {why}" for path, why in rows)
                 w("")
+        # A failed unit whose paths other units covered shows in no row above.
+        shown = {why.split(":", 1)[0] for st, why in cov.values() if st == NOT_REVIEWED}
+        hidden = [o for o in failed if o.unit.id not in shown]
+        if hidden:
+            w("**Units not reviewed** (their paths were covered by other units):\n")
+            out.extend(f"- {o.unit.id} -- {o.reason}" for o in hidden)
+            w("")
         if the_plan.left_out:
             w("**Left out by the plan:**\n")
             out.extend(f"- {item}" for item in the_plan.left_out)
@@ -132,7 +157,8 @@ def render_markdown(
     if merged.dropped:
         w("## Dropped at merge\n")
         for d in merged.dropped:
-            w(f"- {d.get('summary', '')} -- {d.get('reason', '')}")
+            units = f" ({', '.join(sorted(d.get('units') or []))})" if full and d.get("units") else ""
+            w(f"- {d.get('summary', '')} -- {d.get('reason', '')}{units}")
         w("")
 
     if full:

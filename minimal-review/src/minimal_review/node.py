@@ -35,6 +35,11 @@ _SESSION_RE = re.compile(r"\[session ([^\]\s]+)\]")
 _CANCEL_GRACE_S = 20.0
 
 
+def describe_exit(code: int | None) -> str:
+    """`exit N`, or `killed` for a run ended by a signal or our timeout."""
+    return "killed" if code is None else f"exit {code}"
+
+
 @dataclass
 class NodeRun:
     """What one headless node run produced."""
@@ -52,7 +57,7 @@ class NodeRun:
         text = "\n".join(lines).strip()
         if self.timed_out:
             return ("timed out" + (f": {text}" if text else "")).strip()
-        return text or ("killed" if self.exit_code is None else f"exit {self.exit_code}")
+        return text or describe_exit(self.exit_code)
 
 
 def _parse_result(stdout: str) -> dict[str, Any] | None:
@@ -63,8 +68,9 @@ def _parse_result(stdout: str) -> dict[str, Any] | None:
         try:
             value = json.loads(line)
         except json.JSONDecodeError:
-            return None
-        return value if isinstance(value, dict) else None
+            continue  # a stray trailing line: the result may be above it
+        if isinstance(value, dict):
+            return value
     return None
 
 
