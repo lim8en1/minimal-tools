@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--worker-model", metavar="PROVIDER/MODEL",
                    help="model for the review-node workers (default: --model)")
     p.add_argument("-C", "--workdir", default=".", help="repository to review (default: the current directory)")
-    p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<report_name>.md; a .json is written beside it)")
+    p.add_argument("-o", "--output", help="report path (default: <repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md; a .json is written beside it)")
     p.add_argument("--unit-timeout", type=_positive_float, metavar="SECONDS",
                    help="cancel a reviewer after this long and split its unit (default: none)")
     p.add_argument("--retry-delay", type=_non_negative_float, default=60.0, metavar="SECONDS",
@@ -105,7 +105,9 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     merged = await pipeline.merge(cfg, the_plan, outcomes)
 
     date = report.today()
-    md_path = Path(args.output) if args.output else Path(cfg.workdir) / ".minimal" / "code-reviews" / f"{the_plan.report_name}.md"
+    # One directory per day, so many reviews over many days stay findable.
+    day_dir = Path(cfg.workdir) / ".minimal" / "code-reviews" / date.replace("-", "")
+    md_path = Path(args.output) if args.output else day_dir / f"{the_plan.report_name}.md"
     if not args.output:
         md_path = report.unique_path(md_path)
     # report.md -> report.json; any other name (out.json, out.txt) gets .json appended,

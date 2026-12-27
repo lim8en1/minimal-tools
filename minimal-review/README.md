@@ -29,7 +29,7 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    does not hold up. Skipped
    when no unit found anything; if it fails, findings are listed unmerged
    (exact duplicates removed).
-4. **Report** -- `<repo>/.minimal/code-reviews/<report_name>.md`: a one-line
+4. **Report** -- `<repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md`: a one-line
    header, a short verdict, the findings by severity (minor ones as one line
    each), and coverage per file -- full, partial (what was and was not
    reached), or not reviewed (why). `--full-report` adds minor findings'
@@ -75,7 +75,7 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `--merger-model P/M` | `--model` | the merge: resumes the planner's session on this model |
 | `--worker-model P/M` | `--model` | the review-node workers |
 | `-C, --workdir DIR` | `.` | repository to review (its git root is used) |
-| `-o, --output PATH` | `.minimal/code-reviews/<report_name>.md` | report path; never overwrites when defaulted. The JSON goes beside it: `x.md` → `x.json`, any other name → `<name>.json` |
+| `-o, --output PATH` | `.minimal/code-reviews/<YYYYMMDD>/<report_name>.md` | report path; never overwrites when defaulted. The JSON goes beside it: `x.md` → `x.json`, any other name → `<name>.json` |
 | `--unit-timeout S` | none | cancel and split a unit that runs longer |
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |

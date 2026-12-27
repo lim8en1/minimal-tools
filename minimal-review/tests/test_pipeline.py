@@ -272,3 +272,14 @@ def test_force_install_keeps_every_backup(tmp_path, monkeypatch):
     (agents / "review-merger.md").write_bytes(b"\xff\xfe")
     errors, _ = presets.check()
     assert any("cannot be read" in e for e in errors)
+
+
+def test_default_report_path_is_per_day(env, monkeypatch):
+    from minimal_review import report
+    monkeypatch.setattr(report, "today", lambda: "2026-12-27")
+    (env.repo.parent / "state" / "plan.json").write_text(json.dumps(
+        {"report_name": "day-check", "range": "", "purpose": "", "units": [unit("a", "a.c")], "left_out": []}))
+    args = ["-q", "--no-preset-check", "--retry-delay", "0", "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(env.repo)]
+    assert cli.main(args) == 0 and cli.main(args) == 0
+    day = env.repo / ".minimal" / "code-reviews" / "20261227"
+    assert sorted(p.name for p in day.iterdir()) == ["day-check-2.json", "day-check-2.md", "day-check.json", "day-check.md"]
