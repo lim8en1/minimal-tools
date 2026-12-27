@@ -56,7 +56,7 @@ tool_config:
                 type: array
                 items: {type: string}
                 description: "What to look for: bugs, races, contracts, security, error handling, prompt quality, ..."
-              intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; the reviewer knows nothing else"}
+              intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; facts only from what you read, anything inferred as a question for the reviewer; the reviewer knows nothing else"}
         left_out:
           type: array
           items: {type: string}
@@ -140,7 +140,11 @@ of your context: the unit's `intent` and `paths` are all it knows.
    - `intent` -- one paragraph, detailed: what the code is for and what
      correct behaviour looks like, naming verbatim in backticks the functions,
      types and invariants the headers and diffs you read show, so it stands
-     on its own.
+     on its own. The reviewer judges the code against it, so a wrong claim
+     becomes a wrong finding: state as fact only what the request, the commit
+     messages, the docs or the diffs you read show, and put anything you
+     would have to infer as a question for the reviewer ("check what happens
+     when a unit cannot be split"), not as a claim about the code.
 
 **Submit** with `submit_result`. The plan's own fields, each with its size:
 
