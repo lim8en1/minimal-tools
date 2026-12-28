@@ -641,3 +641,10 @@ def test_interrupt_while_planning_fails_the_group(tmp_path):
     code, calls, out = _interrupt(tmp_path, "TERM", [unit("a", "a.c")], {"FAKE_PLAN_SLOW": "1"}, wait_for="review-planner")
     finish = [c["args"] for c in calls if c["agent"] == "group" and c["args"][0] == "finish"]
     assert code == 130 and finish == [["finish", "01GROUPULID", "--status", "failed"]] and not out.exists()
+
+
+def test_a_sentence_is_not_a_path(tmp_path):
+    from minimal_review.pipeline import path_exists
+    sentence = "The external skill documents the prompts defer to live outside the repository " * 8
+    assert not path_exists(str(tmp_path), sentence)  # longer than a file name may be: no OSError
+    assert not path_exists(str(tmp_path), "a\x00b")  # a NUL byte: no ValueError

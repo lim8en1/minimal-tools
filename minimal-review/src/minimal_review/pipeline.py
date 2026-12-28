@@ -102,7 +102,10 @@ def path_exists(workdir: str, path: str) -> bool:
     p = norm_path(path)
     if p.startswith("/") or ".." in PurePosixPath(p).parts:
         return False
-    return (Path(workdir) / p).exists()
+    try:
+        return (Path(workdir) / p).exists()
+    except (OSError, ValueError):  # a name too long, a NUL byte, ...: a sentence, not a path
+        return False
 
 
 def _units_and_left_out(cfg: Config, r: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
