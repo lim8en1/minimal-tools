@@ -11,25 +11,18 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
 
 1. **Plan** -- `review-planner` turns the request into a range and up to
    `--max-units` units (a few files each, plus a contracts unit), and lists
-   what it left out, with paths. The plan is then checked against git, not
-   against the request's wording:
-   - a unit path that neither exists nor is touched by the range is dropped
-     (a unit left with none is not run, and is listed as left out);
-   - every file in scope -- changed by the range, or tracked when there is
-     no range -- must be under a unit's path or a left-out path. If some are
-     not, the planner is asked once, in its own session, to account for
-     them; what stays unaccounted is warned about on stderr (even with
-     `-q`), listed under Coverage as **Not planned**, and makes the run
-     partial (exit 3). A plan using all `-n` units while leaving scope out
-     gets a warning to raise `-n` or narrow the request.
+   what it left out, with paths and why. A unit path that does not exist on
+   disk is dropped before anything runs (a unit left with none is not run, and
+   is listed as left out); a plan using all `-n` units while leaving things
+   out gets a warning to raise `-n` or narrow the request.
 2. **Review** -- one `minimal --agent review-node` process per unit, at most
    `--concurrency` at once. Outcomes follow `review-lead`'s rules:
    - JSON on stdout is the result whatever the exit code; paths it lists as
      `not_covered` get one follow-up unit (whose own leftovers stay uncovered),
-     after the same path check (an entry that is not a path is ignored);
+     after the same existence check (an entry that is not a path is ignored);
    - exit 2/6 without a result, or `--unit-timeout`: split the unit's paths in
-     two (a unit of one directory is first expanded to its files: those the
-     range changes, or all tracked ones) -- the halves are never split again,
+     two (a unit of one directory is first expanded to its entries on disk)
+     -- the halves are never split again,
      though they may be relaunched once after an error, like any unit;
    - exit 3/69: relaunch once after `--retry-delay`; any other code: relaunch
      once at once; exit 7/65, exit 8 (a plugin stopped it: a spend limit or a
@@ -43,9 +36,9 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    when no unit found anything; if it fails, findings are listed unmerged
    (exact duplicates removed).
 4. **Report** -- `<repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md`: a header
-   naming the code state reviewed (the range as `git rev-parse` resolved it
-   when the review started, or the commit checked out and whether the tree had
-   uncommitted changes), a short verdict, the findings by severity (minor ones as one line
+   (in a git repository, naming the code state reviewed: the range as `git
+   rev-parse` resolved it when the review started, or the commit checked out
+   and whether the tree had uncommitted changes), a short verdict, the findings by severity (minor ones as one line
    each), and coverage per file -- full, partial (a directory: the files
    not reached), or not reviewed (why). `--full-report` adds minor findings'
    detail, the reporting units, and what each unit checked. A `.json` beside
@@ -72,6 +65,15 @@ partial. Parallel units can overshoot the cap by the requests they already
 have in flight. The review's cost (`cost-tracker totals` for the group) goes
 in the report header, the JSON (`cost`, with each member's share) and the
 summary line; `>= $X` means some turn could not be priced.
+
+### Without git
+
+Git is optional. In a plain directory, or with no git installed, the planner
+maps the files with `ls`, `glob` and `wc` and plans the files as they are
+(range `""`); the reviewers read them whole. Where git is there, it only adds:
+commit ranges to review, and the code state in the report header (the range
+as `git rev-parse` resolved it, or the commit checked out and whether the
+tree had uncommitted changes) -- left out without git.
 
 ## Install
 

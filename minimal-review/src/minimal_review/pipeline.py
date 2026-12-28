@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import re
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
 from . import node
 from .node import NodeRun
-from .scope import Scope, group_paths, scope_for
 
 PLANNER = "review-planner"
 REVIEWER = "review-node"
@@ -54,9 +53,6 @@ class Plan:
     units: list[dict[str, Any]]
     left_out: list[dict[str, Any]]  # {"paths": [...], "why": "..."}
     session_id: str | None
-    unaccounted: list[str] = field(default_factory=list)  # in scope, in no unit and no left_out entry
-    repaired: bool = False  # the planner was asked once to account for them
-    scope: Scope | None = field(default=None, repr=False, compare=False)
 
 
 def unit_order(o: "Outcome") -> tuple[int, str]:
@@ -94,13 +90,21 @@ def _left_out_entry(item: Any) -> dict[str, Any]:
     return {"paths": [], "why": str(item)}
 
 
-def _units_and_left_out(cfg: Config, r: dict[str, Any], scope: Scope) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The planner's units, each path checked, and its left_out, completed with what we drop."""
+def path_exists(workdir: str, path: str) -> bool:
+    """A unit path must name something on disk, inside the reviewed directory."""
+    p = path.strip().strip("/")
+    if not p or path.strip().startswith("/") or ".." in PurePosixPath(p).parts:
+        return False
+    return (Path(workdir) / p).exists()
+
+
+def _units_and_left_out(cfg: Config, r: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The planner's units, each path checked to exist, and its left_out, completed with what we drop."""
     units, left_out = [], [_left_out_entry(x) for x in r.get("left_out") or []]
     for u in r.get("units") or []:
         name = u.get("name", "")
         paths = [p for p in u.get("paths") or [] if isinstance(p, str)]
-        good = [p for p in paths if scope.valid(p)]
+        good = [p for p in paths if path_exists(cfg.workdir, p)]
         bad = [p for p in paths if p not in good]
         if bad:
             cfg.warn(f"plan: unit {name!r}: dropping paths that do not exist: {', '.join(bad)}")
@@ -116,22 +120,6 @@ def _units_and_left_out(cfg: Config, r: dict[str, Any], scope: Scope) -> tuple[l
     return units, left_out
 
 
-def _unaccounted(scope: Scope, units: list[dict[str, Any]], left_out: list[dict[str, Any]]) -> list[str]:
-    return scope.unaccounted([p for u in units for p in u["paths"]] + [p for e in left_out for p in e["paths"]])
-
-
-def _repair_prompt(missing: list[str], max_units: int) -> str:
-    if len(missing) <= 60:
-        listing = "\n".join(f"- {p}" for p in missing)
-    else:
-        listing = "\n".join(f"- {p} ({n} files)" if p.endswith("/") else f"- {p}" for p, n in group_paths(missing, 40))
-    return (
-        f"Your plan leaves {len(missing)} files in scope in no unit and no `left_out` entry:\n{listing}\n\n"
-        f"Submit the whole plan again with `submit_result`: keep the units that are right, and put each of "
-        f"these in a unit (at most {max_units} units in all) or in a `left_out` entry, with its paths and why."
-    )
-
-
 async def plan(cfg: Config, request: str) -> Plan:
     cfg.log(f"plan: {request!r}")
     run = await _run_with_retry(
@@ -140,44 +128,18 @@ async def plan(cfg: Config, request: str) -> Plan:
     if run.result is None:
         raise PipelineError(f"planning failed ({node.describe_exit(run.exit_code)}): {run.reason}")
     r = run.result
-    rng = r.get("range", "")
-    scope = scope_for(cfg.workdir, rng)
-    units, left_out = _units_and_left_out(cfg, r, scope)
-    missing = _unaccounted(scope, units, left_out)
-    repaired = False
-
-    # One repair round: the same session, so the planner keeps what it mapped.
-    if missing and run.session_id:
-        repaired = True
-        cfg.log(f"plan: {len(missing)} files in scope are in no unit and no left_out entry; asking the planner to account for them")
-        again = await _run_with_retry(
-            cfg, "plan repair", PLANNER, _repair_prompt(missing, cfg.max_units),
-            model=cfg.planner_model, resume=run.session_id,
-        )
-        if again.result is not None and again.result.get("range", rng) == rng:
-            r = again.result
-            units, left_out = _units_and_left_out(cfg, r, scope)
-            missing = _unaccounted(scope, units, left_out)
-        else:
-            cfg.warn(f"plan repair: no usable plan ({node.describe_exit(again.exit_code)}: {again.reason}); keeping the first")
-
+    units, left_out = _units_and_left_out(cfg, r)
     p = Plan(
         report_name=slug(r.get("report_name", "")),
-        range=rng,
+        range=r.get("range", ""),
         purpose=r.get("purpose", ""),
         units=units,
         left_out=left_out,
         session_id=run.session_id,
-        unaccounted=missing,
-        repaired=repaired,
-        scope=scope,
     )
     cfg.log(f"plan: {len(p.units)} units, range {p.range or '(files as they are)'!s}, session {p.session_id}")
-    if missing:
-        shown = ", ".join(f"{d} ({n})" if d.endswith("/") else d for d, n in group_paths(missing, 8))
-        cfg.warn(f"plan: {len(missing)} files in scope are in no unit and will not be reviewed: {shown}")
-    if len(units) == cfg.max_units and (missing or any("over --max-units" in e["why"] for e in left_out)):
-        cfg.warn(f"plan: all {cfg.max_units} units (-n) are used and scope is left out: "
+    if len(units) == cfg.max_units and left_out:
+        cfg.warn(f"plan: all {cfg.max_units} units (-n) are used and {len(left_out)} left-out entries remain: "
                  "rerun with a larger -n, or a narrower request")
     return p
 
@@ -213,20 +175,19 @@ class Outcome:
         return self.result is not None
 
 
-def _git_files(workdir: str, rng: str, path: str) -> list[str]:
-    """The files under a directory path: the ones the range changes, or all tracked."""
-    cmd = ["git", "diff", "--name-only", "--diff-filter=d", rng, "--", path] if rng else ["git", "ls-files", "--", path]
-    try:
-        out = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+def _entries(workdir: str, path: str) -> list[str]:
+    """A directory's entries, hidden ones skipped; [] for a file."""
+    d = Path(workdir) / path.strip().strip("/")
+    if not d.is_dir():
         return []
-    return [ln for ln in out.splitlines() if ln]
+    base = path.strip().strip("/")
+    return sorted(f"{base}/{e.name}" for e in d.iterdir() if not e.name.startswith("."))
 
 
-def split_unit(unit: Unit, workdir: str, rng: str) -> list[Unit] | None:
+def split_unit(unit: Unit, workdir: str) -> list[Unit] | None:
     paths = unit.paths
     if len(paths) == 1:
-        paths = _git_files(workdir, rng, paths[0])
+        paths = _entries(workdir, paths[0])
     if len(paths) < 2:
         return None
     mid = len(paths) // 2
@@ -280,7 +241,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             n = len(res.get("findings") or [])
             listed = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
             # A reviewer may write prose there; only real paths get a follow-up, or count as unreached.
-            rest = [p for p in listed if the_plan.scope is None or the_plan.scope.valid(p)]
+            rest = [p for p in listed if path_exists(cfg.workdir, p)]
             if len(rest) < len(listed):
                 res["not_covered"] = rest
                 res["not_covered_invalid"] = [p for p in listed if p not in rest]
@@ -307,7 +268,7 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
         elif code in (node.TURN_CEILING, node.NO_RESULT, None):
             # Too big for one reviewer: split in two, launch each half once.
             # split_unit may run git: off the event loop, so other reviewers' timers keep running.
-            halves = await asyncio.to_thread(split_unit, unit, cfg.workdir, rng) if unit.can_split else None
+            halves = await asyncio.to_thread(split_unit, unit, cfg.workdir) if unit.can_split else None
             what = "timed out" if run.timed_out else node.describe_exit(code)
             if halves:
                 cfg.log(f"{unit.id}: {what} without a result; splitting into {', '.join(h.id for h in halves)}")

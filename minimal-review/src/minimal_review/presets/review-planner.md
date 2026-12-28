@@ -102,11 +102,16 @@ are all it knows.
    - the whole repository, directories or topics, with no change named, as
      `""`: the reviewers read the files as they are.
 
+   A directory that is not a git repository (`git rev-parse --show-toplevel`
+   fails, or git is not installed) has no commits to compare: plan `""`,
+   whatever the request says about changes.
+
    With a range, reviewers run `git diff <range> -- <path>`, so it must work
    there; with `""` they read the files whole.
 2. **Map.** With a range: `git diff --stat <range>` and `git log --oneline
    <range>` (for `HEAD`: `git status --short` and `git diff --stat HEAD`).
-   With `""`: `git ls-files`, then `wc -l` on the files in scope. Read only
+   With `""`: `git ls-files`, then `wc -l` on the files in scope -- outside
+   a git repository, the `glob` tool and `ls` instead of `git ls-files`. Read only
    what you need to split the scope and write the intents: a README, the
    headers, the diff hunks, commit messages -- not implementations in full;
    the reviewers read those. Make every call you already know you need in the
@@ -178,9 +183,7 @@ are all it knows.
   `left_out` path: one under neither counts as dropped by mistake.
 
 If the `<final-round>` notice comes first, submit the plan you have and put
-what you did not map in `left_out`. A later message in this session may list
-files in scope that your plan puts nowhere: then submit the whole plan again,
-the right units kept, with each of those files in a unit or in `left_out`. If the request cannot be planned -- the
+what you did not map in `left_out`. If the request cannot be planned -- the
 range does not resolve, the paths it names do not exist, it does not ask for
 a review, or nothing in scope is left once generated, vendored and lock files
 are set aside -- call `report_failure` with the reason in one sentence.

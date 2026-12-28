@@ -416,32 +416,42 @@ def test_prose_in_not_covered_gets_no_follow_up(env):
     assert "foo.c" not in out.read_text().split("## Coverage", 1)[1]
 
 
-def _range_repo(env):
-    base = _commit(env.repo, "base.c")
-    for f in ("one.c", "two.c", "three.c"):
-        _commit(env.repo, f)
-    return base[:7] + "..HEAD"
+def test_plan_at_the_cap_warns(env, capsys):
+    code, _, data, _ = env([unit("a", "a.c"), unit("b", "b.c")], "-n", "1")
+    assert [u["id"] for u in data["units"]] == ["u01-a"]
+    assert any("over --max-units 1" in e["why"] for e in data["plan"]["left_out"])
+    assert "all 1 units (-n) are used" in capsys.readouterr().err
 
 
-def test_unaccounted_files_get_one_repair_round(env):
-    rng = _range_repo(env)
-    plan2 = {"report_name": "t", "range": rng, "purpose": "", "units": [unit("one", "one.c"), unit("three", "three.c")],
-             "left_out": [{"paths": ["two.c"], "why": "generated"}]}
-    (env.repo.parent / "state" / "plan2.json").write_text(json.dumps(plan2))
-    code, calls, data, out = env([unit("one", "one.c")], range=rng, left_out=[{"paths": ["two.c"], "why": "generated"}])
-    planner = [c for c in calls if c["agent"] == "review-planner"]
-    assert len(planner) == 2 and planner[1]["resume"] == "S-plan" and "three.c" in planner[1]["input"]
-    assert data["plan"]["repaired"] and data["plan"]["unaccounted"] == []
-    assert code == 0 and "- `two.c` -- generated" in out.read_text()
+def test_code_spans_survive_odd_paths():
+    from minimal_review.report import _code
+    assert _code("a`b.c") == "`` a`b.c ``" and _code("a\nb") == "`a b`"
 
 
-def test_still_unaccounted_is_loud_and_partial(env, capsys):
-    rng = _range_repo(env)
-    code, calls, data, out = env([unit("one", "one.c")], "-n", "1", range=rng)  # no plan2: the repair changes nothing
-    assert code == 3 and data["plan"]["unaccounted"] == ["three.c", "two.c"]
-    assert "**Not planned** (2 files in scope" in out.read_text()
-    err = capsys.readouterr().err  # -q is on: warnings still show
-    assert "2 files in scope are in no unit" in err and "all 1 units (-n) are used" in err
+def test_works_without_git(tmp_path, monkeypatch):
+    """A plain directory, and no git on PATH at all: the review still runs."""
+    state = tmp_path / "state"
+    state.mkdir()
+    plain = tmp_path / "plain"
+    (plain / "src").mkdir(parents=True)
+    (plain / "src" / "a.c").write_text("a")
+    (plain / "src" / "b.c").write_text("b")
+    monkeypatch.setenv("FAKE_DIR", str(state))
+    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))  # no git, nothing else either
+    plan = {"report_name": "plain", "range": "", "purpose": "", "left_out": [],
+            "units": [unit("src", "src"), unit("big", "bigdir")]}
+    (plain / "bigdir").mkdir()
+    for f in ("x.c", "y.c"):
+        (plain / "bigdir" / f).write_text(f)
+    (state / "plan.json").write_text(json.dumps(plan))
+    out = tmp_path / "r.md"
+    code = cli.main(["-q", "--no-preset-check", "--no-group", "--retry-delay", "0",
+                     "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(plain), "-o", str(out)])
+    data = json.loads(out.with_suffix(".json").read_text())
+    assert code == 0 and data["snapshot"] == {}  # no git: no snapshot, nothing else lost
+    units = by_id(data)
+    assert units["u02-big.1"]["brief"]["paths"] == ["bigdir/x.c"]  # split by the directory's entries on disk
+    assert "files as they are" in out.read_text()
 
 
 def test_notice_lines_stay_out_of_reasons():
