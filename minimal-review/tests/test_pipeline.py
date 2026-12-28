@@ -415,7 +415,9 @@ def test_prose_in_not_covered_gets_no_follow_up(env):
     u = by_id(data)
     assert list(u) == ["u01-p"]  # no +rest unit for a sentence
     assert u["u01-p"]["result"]["not_covered"] == [] and len(u["u01-p"]["result"]["not_covered_invalid"]) == 1
-    assert "foo.c" not in out.read_text().split("## Coverage", 1)[1]
+    coverage = out.read_text().split("## Coverage", 1)[1]
+    assert "`foo.c" not in coverage  # not listed as a path ...
+    assert "**Reviewer notes:**\n\n- u01-p -- foo.c (path does not exist in working tree; likely refers to bar.c)" in coverage
 
 
 def test_plan_at_the_cap_warns(env, capsys):

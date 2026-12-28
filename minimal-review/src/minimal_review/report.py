@@ -207,6 +207,14 @@ def render_markdown(
                 paths = ", ".join(_code(p) for p in e.get("paths") or [])
                 w(f"- {paths} -- {_one_line(e.get('why', ''))}" if paths else f"- {_one_line(e.get('why', ''))}")
             w("")
+        # Reviewers sometimes write what they could not check where a path belongs
+        # (`not_covered`); it is no path, but it is a limit of the review.
+        notes = [(o.unit.id, n) for o in sorted(reviewed, key=pipeline.unit_order)
+                 for n in (o.result or {}).get("not_covered_invalid") or []]
+        if notes:
+            w("**Reviewer notes:**\n")
+            out.extend(f"- {uid} -- {_one_line(n)}" for uid, n in notes)
+            w("")
 
     if merged.dropped:
         w("## Dropped at merge\n")
