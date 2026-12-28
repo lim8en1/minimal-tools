@@ -15,7 +15,11 @@ argv = sys.argv[1:]
 agent = argv[argv.index("--agent") + 1]
 resume = argv[argv.index("--resume") + 1] if "--resume" in argv else None
 model = argv[argv.index("--model") + 1] if "--model" in argv else None
-payload = json.loads(sys.stdin.read())
+text = sys.stdin.read()
+try:
+    payload = json.loads(text)
+except json.JSONDecodeError:
+    payload = text  # a follow-up turn's text, e.g. the plan repair
 state = Path(os.environ["FAKE_DIR"])
 with (state / "calls.jsonl").open("a") as f:
     f.write(json.dumps({"agent": agent, "resume": resume, "model": model, "input": payload}) + "\n")
@@ -36,6 +40,8 @@ def fail(code, reason, session="S-x"):
 
 if agent == "review-planner":
     plan_file = state / "plan.json"
+    if resume and (state / "plan2.json").exists():  # the repair round
+        plan_file = state / "plan2.json"
     if os.environ.get("FAKE_PLAN_FAIL"):
         fail(7, "range does not resolve", "S-plan")
     out(json.loads(plan_file.read_text()), "S-plan")
@@ -67,6 +73,8 @@ if agent == "review-node":
     if "broken" in key:
         fail(3, "error: provider returned 500", sid)
     not_covered = ["partial-rest"] if "partial" in key else []
+    if "prosey" in key:  # a reviewer writing a sentence where a path belongs
+        not_covered = ["foo.c (path does not exist in working tree; likely refers to bar.c)"]
     findings = [
         {"severity": "major", "file": "shared.c", "line": 1, "summary": "dup", "detail": "d", "verified": True},
         *({"severity": "minor", "file": p, "line": 2, "summary": f"own {p}", "detail": "d", "verified": False} for p in paths),

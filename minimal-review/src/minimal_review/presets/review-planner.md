@@ -63,8 +63,17 @@ tool_config:
               intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; facts only from what you read, anything inferred as a question for the reviewer; the reviewer knows nothing else"}
         left_out:
           type: array
-          items: {type: string}
-          description: "One line per item: a path or area in scope that no unit covers, then why; empty when none"
+          description: "What in scope no unit covers; empty when the units cover everything"
+          items:
+            type: object
+            additionalProperties: false
+            required: [paths, why]
+            properties:
+              paths:
+                type: array
+                items: {type: string}
+                description: "Repo-relative files or directories left out"
+              why: {type: string, description: "One line: why they are left out"}
     description: Submit the review plan.
 ---
 
@@ -161,12 +170,16 @@ are all it knows.
 - `range` -- as step 1 gives it;
 - `purpose` -- one sentence, concise: what the reviewed change or code is
   for;
-- `left_out` -- one line per item: a path or area in scope that no unit
-  covers, then why (a lock file, over `max_units`); empty when the units
-  cover everything.
+- `left_out` -- one entry per thing left out: `paths`, the repo-relative
+  files or directories (a directory covers everything under it), and `why`,
+  one line (a lock file, over `max_units`); empty when the units cover
+  everything. Every file in scope must be under a unit's path or a
+  `left_out` path: one under neither counts as dropped by mistake.
 
 If the `<final-round>` notice comes first, submit the plan you have and put
-what you did not map in `left_out`. If the request cannot be planned -- the
+what you did not map in `left_out`. A later message in this session may list
+files in scope that your plan puts nowhere: then submit the whole plan again,
+the right units kept, with each of those files in a unit or in `left_out`. If the request cannot be planned -- the
 range does not resolve, the paths it names do not exist, it does not ask for
 a review, or nothing in scope is left once generated, vendored and lock files
 are set aside -- call `report_failure` with the reason in one sentence.

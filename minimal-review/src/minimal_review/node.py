@@ -56,7 +56,10 @@ class NodeRun:
         """The run's stderr minus the session line: why it failed, if it did."""
         lines = [
             ln for ln in self.stderr.splitlines()
-            if ln.strip() and not _SESSION_RE.fullmatch(ln.strip()) and not _GROUP_LINE_RE.fullmatch(ln.strip())
+            if ln.strip()
+            and not _SESSION_RE.fullmatch(ln.strip())
+            and not _GROUP_LINE_RE.fullmatch(ln.strip())
+            and not ln.startswith("notice: ")  # minimal's own notices: not why the run failed
         ]
         text = "\n".join(lines).strip()
         if self.timed_out:
@@ -108,7 +111,7 @@ async def _drain(stream: asyncio.StreamReader | None) -> bytes:
 async def run_node(
     minimal_cmd: list[str],
     preset: str,
-    payload: dict[str, Any],
+    payload: dict[str, Any] | str,
     *,
     cwd: str,
     model: str | None = None,
@@ -123,7 +126,9 @@ async def run_node(
     if model:
         argv += ["--model", model]
 
-    data = json.dumps(payload).encode()  # before the child exists: a bad payload leaks nothing
+    # A dict is the node's JSON input; a string is a follow-up turn's text, sent as is.
+    # Encoded before the child exists: a bad payload leaks nothing.
+    data = (payload if isinstance(payload, str) else json.dumps(payload)).encode()
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,

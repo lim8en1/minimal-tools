@@ -19,8 +19,14 @@ def env(tmp_path, monkeypatch):
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
     monkeypatch.setenv("FAKE_DIR", str(state))
 
-    def run(units, *extra, **plan_extra):
+    def run(units, *extra, make_paths=True, **plan_extra):
         (state / "calls.jsonl").unlink(missing_ok=True)
+        if make_paths:  # unit paths must exist to be dispatched; directories are made by their tests
+            paths = [p for u in units for p in u["paths"]]
+            for p in paths + (["partial-rest"] if any("partial" in p for p in paths) else []):
+                if not (repo / p).exists():
+                    (repo / p).parent.mkdir(parents=True, exist_ok=True)
+                    (repo / p).write_text(p)
         plan = {"report_name": "Test Topic!", "range": "main..HEAD", "purpose": "i", "units": units, "left_out": [], **plan_extra}
         (state / "plan.json").write_text(json.dumps(plan))
         out = tmp_path / "review.md"
@@ -280,6 +286,7 @@ def test_force_install_keeps_every_backup(tmp_path, monkeypatch):
 def test_default_report_path_is_per_day(env, monkeypatch):
     from minimal_review import report
     monkeypatch.setattr(report, "today", lambda: "2026-12-27")
+    (env.repo / "a.c").write_text("a")
     (env.repo.parent / "state" / "plan.json").write_text(json.dumps(
         {"report_name": "day-check", "range": "", "purpose": "", "units": [unit("a", "a.c")], "left_out": []}))
     args = ["-q", "--no-preset-check", "--retry-delay", "0", "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(env.repo)]
@@ -363,6 +370,7 @@ def _commit(repo, name):
 
 
 def test_snapshot_resolves_the_range(env):
+    _commit(env.repo, "a.c")  # the unit's own file, committed: the tree stays clean
     c1 = _commit(env.repo, "one.c")
     c2 = _commit(env.repo, "two.c")
     _, _, data, out = env([unit("a", "a.c")], range=f"{c1[:7]}..HEAD")
@@ -385,3 +393,54 @@ def test_snapshot_failures_leave_fields_out(env):
     assert "`no-such..HEAD` ·" in out.read_text()
     _, _, data, _ = env([unit("a", "a.c")], range="--output=x")
     assert "range_resolved" not in data["snapshot"]
+
+
+
+def test_bogus_unit_is_not_dispatched(env):
+    (env.repo / "a.c").write_text("a")
+    code, calls, data, _ = env([unit("a", "a.c"), unit("tmp", "x")], make_paths=False)
+    assert all(c["input"].get("paths") != ["x"] for c in calls if c["agent"] == "review-node")
+    assert [u["id"] for u in data["units"]] == ["u01-a"]
+    assert {"paths": [], "why": "unit 'tmp' planned with paths that do not exist: x"} in data["plan"]["left_out"]
+
+
+def test_prose_in_not_covered_gets_no_follow_up(env):
+    code, calls, data, out = env([unit("p", "prosey.c")])
+    u = by_id(data)
+    assert list(u) == ["u01-p"]  # no +rest unit for a sentence
+    assert u["u01-p"]["result"]["not_covered"] == [] and len(u["u01-p"]["result"]["not_covered_invalid"]) == 1
+    assert "foo.c" not in out.read_text().split("## Coverage", 1)[1]
+
+
+def _range_repo(env):
+    base = _commit(env.repo, "base.c")
+    for f in ("one.c", "two.c", "three.c"):
+        _commit(env.repo, f)
+    return base[:7] + "..HEAD"
+
+
+def test_unaccounted_files_get_one_repair_round(env):
+    rng = _range_repo(env)
+    plan2 = {"report_name": "t", "range": rng, "purpose": "", "units": [unit("one", "one.c"), unit("three", "three.c")],
+             "left_out": [{"paths": ["two.c"], "why": "generated"}]}
+    (env.repo.parent / "state" / "plan2.json").write_text(json.dumps(plan2))
+    code, calls, data, out = env([unit("one", "one.c")], range=rng, left_out=[{"paths": ["two.c"], "why": "generated"}])
+    planner = [c for c in calls if c["agent"] == "review-planner"]
+    assert len(planner) == 2 and planner[1]["resume"] == "S-plan" and "three.c" in planner[1]["input"]
+    assert data["plan"]["repaired"] and data["plan"]["unaccounted"] == []
+    assert code == 0 and "- `two.c` -- generated" in out.read_text()
+
+
+def test_still_unaccounted_is_loud_and_partial(env, capsys):
+    rng = _range_repo(env)
+    code, calls, data, out = env([unit("one", "one.c")], "-n", "1", range=rng)  # no plan2: the repair changes nothing
+    assert code == 3 and data["plan"]["unaccounted"] == ["three.c", "two.c"]
+    assert "**Not planned** (2 files in scope" in out.read_text()
+    err = capsys.readouterr().err  # -q is on: warnings still show
+    assert "2 files in scope are in no unit" in err and "all 1 units (-n) are used" in err
+
+
+def test_notice_lines_stay_out_of_reasons():
+    from minimal_review.node import NodeRun
+    run = NodeRun(7, None, "[session S]\nnotice: project-local 1 instructions file ... /trust-directory\nfailed: no such path\n", "S")
+    assert run.reason == "failed: no such path"

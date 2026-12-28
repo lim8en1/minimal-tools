@@ -12,6 +12,7 @@ from typing import Any, Callable
 
 from . import node
 from .node import NodeRun
+from .scope import Scope, group_paths, scope_for
 
 PLANNER = "review-planner"
 REVIEWER = "review-node"
@@ -32,6 +33,8 @@ class Config:
     unit_timeout: float | None = None
     retry_delay: float = 60.0
     log: Callable[[str], None] = lambda msg: print(msg, file=sys.stderr, flush=True)
+    # Not silenced by -q: what the user must see even in a quiet run.
+    warn: Callable[[str], None] = lambda msg: print(f"minimal-review: warning: {msg}", file=sys.stderr, flush=True)
 
 
 class PipelineError(Exception):
@@ -47,8 +50,11 @@ class Plan:
     range: str
     purpose: str
     units: list[dict[str, Any]]
-    left_out: list[str]
+    left_out: list[dict[str, Any]]  # {"paths": [...], "why": "..."}
     session_id: str | None
+    unaccounted: list[str] = field(default_factory=list)  # in scope, in no unit and no left_out entry
+    repaired: bool = False  # the planner was asked once to account for them
+    scope: Scope | None = field(default=None, repr=False, compare=False)
 
 
 def unit_order(o: "Outcome") -> tuple[int, str]:
@@ -62,7 +68,7 @@ def slug(text: str, fallback: str = "review") -> str:
     return s[:60].strip("-") or fallback
 
 
-async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[str, Any], **kw: Any) -> NodeRun:
+async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[str, Any] | str, **kw: Any) -> NodeRun:
     """One run, plus one relaunch on a provider or server error (or an unknown exit code).
 
     Not on exit 8: a plugin stopped the run -- a spend limit, a looping
@@ -79,6 +85,50 @@ async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[st
     return await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
 
 
+def _left_out_entry(item: Any) -> dict[str, Any]:
+    if isinstance(item, dict):
+        return {"paths": [p for p in item.get("paths") or [] if isinstance(p, str)], "why": str(item.get("why", ""))}
+    return {"paths": [], "why": str(item)}
+
+
+def _units_and_left_out(cfg: Config, r: dict[str, Any], scope: Scope) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The planner's units, each path checked, and its left_out, completed with what we drop."""
+    units, left_out = [], [_left_out_entry(x) for x in r.get("left_out") or []]
+    for u in r.get("units") or []:
+        name = u.get("name", "")
+        paths = [p for p in u.get("paths") or [] if isinstance(p, str)]
+        good = [p for p in paths if scope.valid(p)]
+        bad = [p for p in paths if p not in good]
+        if bad:
+            cfg.warn(f"plan: unit {name!r}: dropping paths that do not exist: {', '.join(bad)}")
+        if good:
+            units.append({**u, "paths": good})
+        else:
+            why = f"unit {name!r} planned with paths that do not exist: {', '.join(bad)}" if bad else f"unit {name!r} planned without paths"
+            left_out.append({"paths": [], "why": why})
+    if len(units) > cfg.max_units:
+        for u in units[cfg.max_units :]:
+            left_out.append({"paths": u["paths"], "why": f"unit {u.get('name', '')!r} over --max-units {cfg.max_units}"})
+        units = units[: cfg.max_units]
+    return units, left_out
+
+
+def _unaccounted(scope: Scope, units: list[dict[str, Any]], left_out: list[dict[str, Any]]) -> list[str]:
+    return scope.unaccounted([p for u in units for p in u["paths"]] + [p for e in left_out for p in e["paths"]])
+
+
+def _repair_prompt(missing: list[str], max_units: int) -> str:
+    if len(missing) <= 60:
+        listing = "\n".join(f"- {p}" for p in missing)
+    else:
+        listing = "\n".join(f"- {p} ({n} files)" if p.endswith("/") else f"- {p}" for p, n in group_paths(missing, 40))
+    return (
+        f"Your plan leaves {len(missing)} files in scope in no unit and no `left_out` entry:\n{listing}\n\n"
+        f"Submit the whole plan again with `submit_result`: keep the units that are right, and put each of "
+        f"these in a unit (at most {max_units} units in all) or in a `left_out` entry, with its paths and why."
+    )
+
+
 async def plan(cfg: Config, request: str) -> Plan:
     cfg.log(f"plan: {request!r}")
     run = await _run_with_retry(
@@ -87,26 +137,45 @@ async def plan(cfg: Config, request: str) -> Plan:
     if run.result is None:
         raise PipelineError(f"planning failed ({node.describe_exit(run.exit_code)}): {run.reason}")
     r = run.result
-    units, left_out = [], list(r.get("left_out", []))
-    for u in r.get("units", []):
-        if u.get("paths"):
-            units.append(u)
+    rng = r.get("range", "")
+    scope = scope_for(cfg.workdir, rng)
+    units, left_out = _units_and_left_out(cfg, r, scope)
+    missing = _unaccounted(scope, units, left_out)
+    repaired = False
+
+    # One repair round: the same session, so the planner keeps what it mapped.
+    if missing and run.session_id:
+        repaired = True
+        cfg.log(f"plan: {len(missing)} files in scope are in no unit and no left_out entry; asking the planner to account for them")
+        again = await _run_with_retry(
+            cfg, "plan repair", PLANNER, _repair_prompt(missing, cfg.max_units),
+            model=cfg.planner_model, resume=run.session_id,
+        )
+        if again.result is not None and again.result.get("range", rng) == rng:
+            r = again.result
+            units, left_out = _units_and_left_out(cfg, r, scope)
+            missing = _unaccounted(scope, units, left_out)
         else:
-            cfg.log(f"plan: unit {u.get('name')!r} has no paths; left out")
-            left_out.append(f"unit {u.get('name')!r}: planned without paths")
-    if len(units) > cfg.max_units:
-        for u in units[cfg.max_units :]:
-            left_out.append(f"{', '.join(u['paths'])}: over --max-units {cfg.max_units}")
-        units = units[: cfg.max_units]
+            cfg.warn(f"plan repair: no usable plan ({node.describe_exit(again.exit_code)}: {again.reason}); keeping the first")
+
     p = Plan(
         report_name=slug(r.get("report_name", "")),
-        range=r.get("range", ""),
+        range=rng,
         purpose=r.get("purpose", ""),
         units=units,
         left_out=left_out,
         session_id=run.session_id,
+        unaccounted=missing,
+        repaired=repaired,
+        scope=scope,
     )
     cfg.log(f"plan: {len(p.units)} units, range {p.range or '(files as they are)'!s}, session {p.session_id}")
+    if missing:
+        shown = ", ".join(f"{d} ({n})" if d.endswith("/") else d for d, n in group_paths(missing, 8))
+        cfg.warn(f"plan: {len(missing)} files in scope are in no unit and will not be reviewed: {shown}")
+    if len(units) == cfg.max_units and (missing or any("over --max-units" in e["why"] for e in left_out)):
+        cfg.warn(f"plan: all {cfg.max_units} units (-n) are used and scope is left out: "
+                 "rerun with a larger -n, or a narrower request")
     return p
 
 
@@ -202,7 +271,13 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             res = run.result
             outcomes.append(Outcome(unit, res, run.exit_code, "", run.session_id, attempts))
             n = len(res.get("findings") or [])
-            rest = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
+            listed = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
+            # A reviewer may write prose there; only real paths get a follow-up, or count as unreached.
+            rest = [p for p in listed if the_plan.scope is None or the_plan.scope.valid(p)]
+            if len(rest) < len(listed):
+                res["not_covered"] = rest
+                res["not_covered_invalid"] = [p for p in listed if p not in rest]
+                cfg.warn(f"{unit.id}: not_covered entries that are not paths, ignored: {res['not_covered_invalid']}")
             partial = " (last round)" if run.exit_code == node.TURN_CEILING else ""
             cfg.log(f"{unit.id}: done{partial}, {n} findings, {len(rest)} not covered [{elapsed:.0f}s]")
             if rest and not unit.followup:

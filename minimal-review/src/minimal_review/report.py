@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import pipeline
+from .scope import group_paths
 from .pipeline import SEVERITIES, Merged, Outcome, Plan
 
 
@@ -168,7 +169,7 @@ def render_markdown(
         w("")
 
     cov = file_coverage(outcomes)
-    if cov or the_plan.left_out:
+    if cov or the_plan.left_out or the_plan.unaccounted:
         w("## Coverage\n")
         full_files = sorted(path for path, (st, _) in cov.items() if st == FULL)
         if full_files:
@@ -187,9 +188,16 @@ def render_markdown(
             w("**Other units not reviewed:**\n")
             out.extend(f"- {o.unit.id} -- {_one_line(o.reason)}" for o in hidden)
             w("")
+        if the_plan.unaccounted:
+            w(f"**Not planned** ({len(the_plan.unaccounted)} files in scope, in no unit and no left-out entry):\n")
+            out.extend(f"- {_code(p)}" + (f" ({n} files)" if p.endswith("/") else "")
+                       for p, n in group_paths(the_plan.unaccounted))
+            w("")
         if the_plan.left_out:
             w("**Left out by the plan:**\n")
-            out.extend(f"- {item}" for item in the_plan.left_out)
+            for e in the_plan.left_out:
+                paths = ", ".join(_code(p) for p in e.get("paths") or [])
+                w(f"- {paths} -- {_one_line(e.get('why', ''))}" if paths else f"- {_one_line(e.get('why', ''))}")
             w("")
 
     if merged.dropped:
@@ -226,6 +234,8 @@ def to_json(
             "purpose": the_plan.purpose,
             "units": the_plan.units,
             "left_out": the_plan.left_out,
+            "unaccounted": the_plan.unaccounted,
+            "repaired": the_plan.repaired,
             "session_id": the_plan.session_id,
         },
         "units": [

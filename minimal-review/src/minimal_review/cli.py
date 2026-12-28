@@ -97,7 +97,7 @@ def _repo_root(workdir: str) -> str:
 async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> int:
     the_plan = await pipeline.plan(cfg, request)
     if args.plan_only:
-        print(json.dumps(the_plan.__dict__, indent=2))
+        print(json.dumps({k: v for k, v in the_plan.__dict__.items() if k != "scope"}, indent=2))
         return EXIT_OK
     if not the_plan.units:
         cfg.log("plan: no units -- nothing to review")
@@ -147,13 +147,15 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
         tail.append(f"{not_reviewed} units not reviewed")
     if unreached:
         tail.append(f"{unreached} paths not fully reviewed")
+    if the_plan.unaccounted:
+        tail.append(f"{len(the_plan.unaccounted)} files in scope not planned")
     if merged.note:
         tail.append("merge: " + merged.note)
     print("  " + ", ".join(tail))
     merge_partial = bool(merged.note)  # fell back to unmerged, or submitted on its last round
     if not any(o.reviewed for o in outcomes):
         return EXIT_FAILED  # nothing was reviewed: never report that as clean
-    return EXIT_PARTIAL if not_reviewed or unreached or merge_partial else EXIT_OK
+    return EXIT_PARTIAL if not_reviewed or unreached or the_plan.unaccounted or merge_partial else EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -11,11 +11,22 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
 
 1. **Plan** -- `review-planner` turns the request into a range and up to
    `--max-units` units (a few files each, plus a contracts unit), and lists
-   what it left out.
+   what it left out, with paths. The plan is then checked against git, not
+   against the request's wording:
+   - a unit path that neither exists nor is touched by the range is dropped
+     (a unit left with none is not run, and is listed as left out);
+   - every file in scope -- changed by the range, or tracked when there is
+     no range -- must be under a unit's path or a left-out path. If some are
+     not, the planner is asked once, in its own session, to account for
+     them; what stays unaccounted is warned about on stderr (even with
+     `-q`), listed under Coverage as **Not planned**, and makes the run
+     partial (exit 3). A plan using all `-n` units while leaving scope out
+     gets a warning to raise `-n` or narrow the request.
 2. **Review** -- one `minimal --agent review-node` process per unit, at most
    `--concurrency` at once. Outcomes follow `review-lead`'s rules:
    - JSON on stdout is the result whatever the exit code; paths it lists as
-     `not_covered` get one follow-up unit (whose own leftovers stay uncovered);
+     `not_covered` get one follow-up unit (whose own leftovers stay uncovered),
+     after the same path check (an entry that is not a path is ignored);
    - exit 2/6 without a result, or `--unit-timeout`: split the unit's paths in
      two (a unit of one directory is first expanded to its files: those the
      range changes, or all tracked ones) -- the halves are never split again,
