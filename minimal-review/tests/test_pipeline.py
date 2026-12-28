@@ -172,11 +172,12 @@ def test_other_exit_codes(env):
         unit("stop", "stop8.c"),
         unit("ceil", "ceiling.c"),
     ])
-    assert code == 0
+    assert code == 3  # u03-stop is not reviewed
     units = by_id(data)
     assert {"u01-nores.1", "u01-nores.2"} <= set(units)  # exit 6: split
     assert len(units["u02-noserver"]["attempts"]) == 2  # exit 69: relaunched
-    assert len(units["u03-stop"]["attempts"]) == 2  # exit 8: relaunched
+    assert len(units["u03-stop"]["attempts"]) == 1 and not units["u03-stop"]["reviewed"]  # exit 8: not relaunched
+    assert "stopped by a plugin: spend limit" in units["u03-stop"]["reason"]
     assert units["u04-ceil"]["reviewed"] and units["u04-ceil"]["exit_code"] == 2  # result on the last round
 
 
@@ -345,3 +346,9 @@ def test_write_error_names_the_file_that_failed(env, tmp_path, capsys):
     (tmp_path / "x.json").mkdir()  # the JSON cannot be written; the markdown can
     code, _, _, _ = env([unit("a", "a.c")], "-o", str(tmp_path / "x.md"))
     assert code == 1 and f"cannot write {tmp_path / 'x.json'}" in capsys.readouterr().err
+
+
+def test_group_line_stays_out_of_reasons():
+    from minimal_review.node import NodeRun
+    run = NodeRun(7, None, "[session S1]\n[group 01GROUP minimal-review-2026-12-28]\npaths missing\n", "S1")
+    assert run.reason == "paths missing"

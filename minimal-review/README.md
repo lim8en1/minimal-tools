@@ -20,9 +20,10 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
      two (a unit of one directory is first expanded to its files: those the
      range changes, or all tracked ones) -- the halves are never split again,
      though they may be relaunched once after an error, like any unit;
-   - exit 3/69: relaunch once after `--retry-delay`; exit 8 or other: relaunch
-     once at once; exit 7/65, or a `--minimal-bin` that cannot start (127):
-     not reviewed, with the reason.
+   - exit 3/69: relaunch once after `--retry-delay`; any other code: relaunch
+     once at once; exit 7/65, exit 8 (a plugin stopped it: a spend limit or a
+     looping response, which a relaunch would meet again), or a
+     `--minimal-bin` that cannot start (127): not reviewed, with the reason.
 3. **Merge** -- `minimal --resume S --agent review-merger`: the planner's own
    session, so the merger has the plan in context, with its own preset and
    output schema. It dedupes, merges findings sharing a cause, re-reads the

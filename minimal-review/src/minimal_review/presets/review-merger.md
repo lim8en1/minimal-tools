@@ -5,9 +5,13 @@ description: Merges review-node results into one ranked list of findings. Run by
 # (`minimal --resume ID --agent review-merger -p -`), never picked interactively.
 mode: subagent
 steps: 30
-# Every round must call a tool, so the turn ends only through a valid
-# submit_result, a report_failure, or the round ceiling.
-tool_choice: required
+# The model works freely; the turn ends only through a valid submit_result,
+# a report_failure, or the round ceiling. (`required` would force a call on
+# every request, which turns off extended thinking on Anthropic models.)
+tool_choice: final
+# The prompt is the whole contract: no AGENTS.md of the reviewed project, no
+# saved memory -- only the operator's permission rules.
+context_contributors: {enable: [permissions-brief]}
 tools: [read, grep, glob, wait_tasks]
 plugins:
   - tools-bash:

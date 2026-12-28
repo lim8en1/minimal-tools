@@ -30,6 +30,7 @@ NO_SERVER = 69
 CANNOT_RUN = 127  # ours, not minimal's: the command could not be started
 
 _SESSION_RE = re.compile(r"\[session ([^\]\s]+)\]")
+_GROUP_LINE_RE = re.compile(r"\[group [^\]]*\]")  # printed when a run creates or joins a group
 # Grace period between SIGINT (which cancels the turn through the protocol)
 # and SIGKILL.
 _CANCEL_GRACE_S = 20.0
@@ -53,7 +54,10 @@ class NodeRun:
     @property
     def reason(self) -> str:
         """The run's stderr minus the session line: why it failed, if it did."""
-        lines = [ln for ln in self.stderr.splitlines() if ln.strip() and not _SESSION_RE.fullmatch(ln.strip())]
+        lines = [
+            ln for ln in self.stderr.splitlines()
+            if ln.strip() and not _SESSION_RE.fullmatch(ln.strip()) and not _GROUP_LINE_RE.fullmatch(ln.strip())
+        ]
         text = "\n".join(lines).strip()
         if self.timed_out:
             return ("timed out" + (f": {text}" if text else "")).strip()
