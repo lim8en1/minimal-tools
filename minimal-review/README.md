@@ -31,8 +31,10 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    does not hold up. Skipped
    when no unit found anything; if it fails, findings are listed unmerged
    (exact duplicates removed).
-4. **Report** -- `<repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md`: a one-line
-   header, a short verdict, the findings by severity (minor ones as one line
+4. **Report** -- `<repo>/.minimal/code-reviews/<YYYYMMDD>/<report_name>.md`: a header
+   naming the code state reviewed (the range as `git rev-parse` resolved it
+   when the review started, or the commit checked out and whether the tree had
+   uncommitted changes), a short verdict, the findings by severity (minor ones as one line
    each), and coverage per file -- full, partial (a directory: the files
    not reached), or not reviewed (why). `--full-report` adds minor findings'
    detail, the reporting units, and what each unit checked. A `.json` beside

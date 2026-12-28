@@ -101,6 +101,8 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
         return EXIT_OK
     if not the_plan.units:
         cfg.log("plan: no units -- nothing to review")
+    # The code state the reviewers are given, taken before the first one starts.
+    snapshot = report.git_snapshot(cfg.workdir, the_plan.range)
     outcomes = await pipeline.review(cfg, the_plan)
     merged = await pipeline.merge(cfg, the_plan, outcomes)
 
@@ -113,12 +115,13 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     # report.md -> report.json; any other name (out.json, out.txt) gets .json appended,
     # so the JSON never overwrites the markdown or an unrelated <stem>.json.
     json_path = md_path.with_suffix(".json") if md_path.suffix == ".md" else md_path.with_name(md_path.name + ".json")
-    data = report.to_json(request, the_plan, outcomes, merged, date)
+    data = report.to_json(request, the_plan, outcomes, merged, date, snapshot)
     target = md_path
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(
-            report.render_markdown(request, the_plan, outcomes, merged, date, full=args.full_report), encoding="utf-8"
+            report.render_markdown(request, the_plan, outcomes, merged, date, full=args.full_report, snapshot=snapshot),
+            encoding="utf-8",
         )
         target = json_path
         json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

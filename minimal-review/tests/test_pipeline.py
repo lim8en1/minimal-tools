@@ -352,3 +352,36 @@ def test_group_line_stays_out_of_reasons():
     from minimal_review.node import NodeRun
     run = NodeRun(7, None, "[session S1]\n[group 01GROUP minimal-review-2026-12-28]\npaths missing\n", "S1")
     assert run.reason == "paths missing"
+
+
+
+def _commit(repo, name):
+    (repo / name).write_text(name)
+    subprocess.run(["git", "add", name], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name], cwd=repo, check=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.strip()
+
+
+def test_snapshot_resolves_the_range(env):
+    c1 = _commit(env.repo, "one.c")
+    c2 = _commit(env.repo, "two.c")
+    _, _, data, out = env([unit("a", "a.c")], range=f"{c1[:7]}..HEAD")
+    assert data["snapshot"] == {"head": c2, "dirty": False, "range_resolved": [c2, "^" + c1]}
+    assert f"`{c1[:7]}..HEAD` = `{c2[:7]} ^{c1[:7]}`" in out.read_text().splitlines()[2]
+
+
+def test_snapshot_without_range_marks_uncommitted_changes(env):
+    c1 = _commit(env.repo, "one.c")
+    (env.repo / "one.c").write_text("edited")
+    _, _, data, out = env([unit("a", "a.c")], range="")
+    assert data["snapshot"] == {"head": c1, "dirty": True}
+    assert f"files as they are at `{c1[:7]}` (with uncommitted changes)" in out.read_text()
+
+
+def test_snapshot_failures_leave_fields_out(env):
+    # no commits yet, and a range git cannot resolve: nothing breaks, nothing is made up
+    _, _, data, out = env([unit("a", "a.c")], range="no-such..HEAD")
+    assert "head" not in data["snapshot"] and "range_resolved" not in data["snapshot"]
+    assert "`no-such..HEAD` ·" in out.read_text()
+    _, _, data, _ = env([unit("a", "a.c")], range="--output=x")
+    assert "range_resolved" not in data["snapshot"]

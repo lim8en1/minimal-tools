@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -77,8 +78,53 @@ def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
     return cov
 
 
+def _git(workdir: str, *args: str) -> str | None:
+    try:
+        proc = subprocess.run(["git", *args], cwd=workdir, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def git_snapshot(workdir: str, rng: str) -> dict[str, Any]:
+    """The code state a review ran against, from git plumbing only.
+
+    `head`: the commit checked out. `dirty`: whether the working tree had
+    uncommitted changes. `range_resolved`: `git rev-parse <range>` as it
+    prints it -- one commit per line, `^` marking an excluded one (for
+    `a...b` the merge base). Whatever git cannot answer is left out.
+    """
+    snap: dict[str, Any] = {}
+    if (head := _git(workdir, "rev-parse", "--verify", "-q", "HEAD")) is not None and head.strip():
+        snap["head"] = head.strip()
+    if (status := _git(workdir, "status", "--porcelain")) is not None:
+        snap["dirty"] = bool(status.strip())
+    # A range is never an option: one starting with "-" is not handed to git.
+    if rng and not rng.startswith("-") and (resolved := _git(workdir, "rev-parse", rng, "--")) is not None:
+        lines = [ln for ln in resolved.split() if ln != "--"]
+        if lines:
+            snap["range_resolved"] = lines
+    return snap
+
+
+def _short(rev: str) -> str:
+    return ("^" if rev.startswith("^") else "") + rev.lstrip("^")[:7]
+
+
+def _state(the_plan: Plan, snap: dict[str, Any]) -> str:
+    """The header's 'what was reviewed': the range, resolved when git could."""
+    dirty = " (with uncommitted changes)" if snap.get("dirty") else ""
+    if not the_plan.range:
+        at = f" at {_code(_short(snap['head']))}" if snap.get("head") else ""
+        return f"files as they are{at}{dirty}"
+    resolved = snap.get("range_resolved")
+    text = _code(the_plan.range) + (f" = {_code(' '.join(_short(r) for r in resolved))}" if resolved else "")
+    return text + (dirty if the_plan.range == "HEAD" else "")  # only HEAD compares against the working tree
+
+
 def render_markdown(
-    request: str, the_plan: Plan, outcomes: list[Outcome], merged: Merged, date: str, full: bool = False
+    request: str, the_plan: Plan, outcomes: list[Outcome], merged: Merged, date: str, full: bool = False,
+    snapshot: dict[str, Any] | None = None,
 ) -> str:
     """The review for a reader: findings first, gaps after, nothing else.
 
@@ -91,7 +137,7 @@ def render_markdown(
     out: list[str] = []
     w = out.append
 
-    rng = _code(the_plan.range) if the_plan.range else "files as they are"
+    rng = _state(the_plan, snapshot or {})
     w(f"# Review: {the_plan.report_name}\n")
     w(f"{date} · {rng} · {request}  ")
     w(f"{len(reviewed)} units reviewed" + (f", **{len(failed)} not reviewed**" if failed else "")
@@ -166,9 +212,13 @@ def render_markdown(
     return "\n".join(out).rstrip() + "\n"
 
 
-def to_json(request: str, the_plan: Plan, outcomes: list[Outcome], merged: Merged, date: str) -> dict[str, Any]:
+def to_json(
+    request: str, the_plan: Plan, outcomes: list[Outcome], merged: Merged, date: str,
+    snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     return {
         "date": date,
+        "snapshot": snapshot or {},
         "request": request,
         "plan": {
             "report_name": the_plan.report_name,
