@@ -11,7 +11,8 @@ tool_choice: final
 # The prompt is the whole contract: no AGENTS.md of the reviewed project, no
 # saved memory -- only the operator's permission rules.
 context_contributors: {enable: [permissions-brief]}
-tools: [read, grep, glob, wait_tasks]
+# What review-node lists: grep returns matching lines, grep_files the files that match.
+tools: [read, grep, grep_files, glob]
 plugins:
   - skills:
       # In the system prompt: every unit brief is an agent task.
@@ -114,7 +115,7 @@ are all it knows.
 
    View a file with the `read` tool, an `offset`/`limit` for a stretch of it,
    and a file at another commit with `git show <commit>:<path>`; search with
-   the `grep` tool.
+   the `grep` tool (matching lines) or `grep_files` (the files that match).
 
    `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
    `ls-files`, `rev-parse`, `merge-base`, and `branch` with no arguments),

@@ -12,7 +12,8 @@ tool_choice: final
 # The prompt is the whole contract: no AGENTS.md of the reviewed project, no
 # saved memory -- only the operator's permission rules.
 context_contributors: {enable: [permissions-brief]}
-tools: [read, grep, glob, wait_tasks]
+# What review-node lists: grep returns matching lines, grep_files the files that match.
+tools: [read, grep, grep_files, glob]
 plugins:
   - tools-bash:
       # Atomic, read-only programs only; it runs unattended, so nothing asks.
