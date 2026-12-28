@@ -75,7 +75,7 @@ tool_config:
                 type: array
                 items: {type: string}
                 description: "Every unit that reported it"
-              verified: {type: boolean, description: "true only if a unit or you read the lines at this finding's own file and line"}
+              verified: {type: boolean, description: "true only if a unit or you read the lines at this finding's own file and line and they say what it claims; false when you cannot tell"}
         dropped:
           type: array
           description: "Findings removed because the cited code does not say what they claim; not duplicates"
@@ -111,16 +111,16 @@ The user message is JSON:
 
 **Merge.**
 
-- Duplicates are one finding, with every unit that reported it in `units`.
-  When the copies disagree, keep the highest severity, the file and line
-  most copies cite, `verified` as the copies at that file and line have it,
-  and the clearest `summary` and `detail` among them, rewritten to the sizes
-  under **Write**.
+- Duplicates are one finding, with every unit that reported it in `units`,
+  the highest severity among the copies, and the clearest `summary`, `detail`
+  and location among them, rewritten to the sizes under **Write**.
 - Findings from different units that share one cause are one finding: name
-  the cause in `summary`, and cite each symptom's file and line in `detail`.
-  It takes the file and line where the cause sits (else the first
-  symptom's), the highest severity among the symptoms, every reporting unit
-  in `units`, and `verified` as the copy at that file and line has it.
+  the cause in `summary`, cite each symptom's file and line in `detail`, and
+  give it the file and line where the cause sits (else the first symptom's),
+  the highest severity among the symptoms, and every reporting unit.
+- `verified` is true only if a unit or you read the lines at the finding's
+  own `file` and `line` and they say what it claims; when you cannot tell,
+  false.
 - Keep each finding's severity unless merging shows it wrong: `blocking`
   breaks, corrupts or leaks; `major` is a real correctness or contract risk;
   `minor` is worth fixing, low impact.
@@ -137,12 +137,15 @@ Units cite lines as of the end of the range you planned, so read them there:
   `b` is `HEAD` when the range leaves it out (`main..`). Not `read`: the
   working tree may hold uncommitted edits.
 
-Judge each location on its own. Drop from `detail` the locations whose lines
-do not say what the finding claims; if none is left, move the finding to
-`dropped`. If the finding's own file and line still say it, set `verified`
-true; otherwise move its file and line to a location that does. A location
-that cannot be read (line 0, file gone) stays as the unit cited it and
-leaves `verified` as it was. Read nothing else.
+Then, for each such finding:
+
+- if a location you read holds, the finding's `file` and `line` are one that
+  holds, `verified` is true, and `detail` cites only locations that hold or
+  that you could not read;
+- if every location you read contradicts it, move it to `dropped`;
+- if you could read none (line 0, file gone), leave it as merged.
+
+Read nothing else.
 
 `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
 `ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and

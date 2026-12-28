@@ -75,6 +75,7 @@ def test_happy_path_merges_on_planner_session(env):
     assert set(brief) == {"paths", "range", "topics", "intent"} and brief["range"] == "main..HEAD"
     text = out.read_text()
     assert "# Review: test-topic" in text
+    assert data["verdict"] == "merged" and "\nmerged\n" in text  # the merger's verdict, as the report shows it
     # compact by default: minor details, reporting units and checks only in --full-report
     assert "read a.c" not in text and "u01-a" not in text
 
@@ -343,8 +344,9 @@ def test_quiet_still_shows_preset_warnings(env, tmp_path, monkeypatch, capsys):
     (tmp_path / "cfg" / "agents" / "review-planner.md").write_text("edited")
     (env.repo.parent / "state" / "plan.json").write_text(json.dumps(
         {"report_name": "q", "range": "", "purpose": "", "units": [unit("a", "a.c")], "left_out": []}))
-    cli.main(["-q", "--plan-only", "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(env.repo)])
-    assert "warning:" in capsys.readouterr().err
+    (env.repo / "a.c").write_text("a")  # so the only warning can be the preset's
+    assert cli.main(["-q", "--plan-only", "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(env.repo)]) == 0
+    assert "review-planner.md differs from the version this tool ships" in capsys.readouterr().err
 
 
 def test_unique_path_keeps_the_json_pair_free(tmp_path):
@@ -508,10 +510,24 @@ def test_no_group_flag(env, monkeypatch):
     assert code == 0 and env.group_calls == [] and {c["group"] for c in calls} == {None}
 
 
-def test_plan_only_finishes_its_group(env):
-    env([unit("a", "a.c")], "--plan-only")
-    assert [c[0] for c in env.group_calls] == ["create", "finish"]
-    assert env.group_calls[-1][3] == "ok"
+def test_plan_only_keeps_nothing(env):
+    code, calls, _, _ = env([unit("a", "a.c")], "--plan-only")
+    assert code == 0 and env.group_calls == []  # no group for a lone planner session
+    assert [(c["agent"], c["retention"]) for c in calls] == [("review-planner", "scratch")]
+
+
+def test_max_usd_cannot_go_with_plan_only(env):
+    with pytest.raises(SystemExit) as e:
+        env([unit("a", "a.c")], "--plan-only", "--max-usd", "1")
+    assert e.value.code == 2
+
+
+def test_group_failure_with_max_usd_stops_the_review(env, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_GROUP_FAIL", "1")
+    code, calls, data, _ = env([unit("a", "a.c")], "--max-usd", "1")
+    assert code == 1 and calls == [] and data is None
+    err = capsys.readouterr().err  # -q is on: the reasons still show
+    assert "could not create one" in err and "--max-usd needs the session group" in err
 
 
 
@@ -548,3 +564,35 @@ def test_stop_code_line_stays_out_of_reasons():
     from minimal_review.node import NodeRun
     run = NodeRun(8, None, "[session S]\n[stopped repetition-guard.repeated_response]\n", "S")
     assert run.stop_code == "repetition-guard.repeated_response" and run.reason == "stopped (repetition-guard.repeated_response)"
+
+
+
+def test_paths_have_one_spelling(env):
+    from minimal_review.report import file_coverage
+    assert file_coverage([_outcome("u01-all", ["."], _res())])["."] == ("full", "")
+    (env.repo / "src").mkdir()
+    (env.repo / "src" / "a.c").write_text("a")
+    code, calls, data, _ = env([unit("src", "./src/")], make_paths=False)
+    assert by_id(data)["u01-src"]["brief"]["paths"] == ["src"]
+
+
+def test_unlistable_directory_is_not_split(tmp_path, monkeypatch):
+    from pathlib import Path as P
+    from minimal_review.pipeline import Unit, split_unit
+    (tmp_path / "d").mkdir()
+    def boom(self):
+        raise PermissionError("denied")
+    monkeypatch.setattr(P, "iterdir", boom)
+    assert split_unit(Unit("u01", ["d"], ["bugs"], ""), str(tmp_path)) is None
+
+
+def test_unreadable_shipped_preset_is_an_error(tmp_path, monkeypatch):
+    from minimal_review import presets
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path))
+    presets.install()
+    (tmp_path / "agents" / "review-node.md").write_text("x")
+    def broken(name):
+        raise OSError("gone")
+    monkeypatch.setattr(presets, "shipped_text", broken)
+    errors, warnings = presets.check()
+    assert any("packaged with minimal-review cannot be read" in e for e in errors) and not warnings

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import posixpath
 import re
 import sys
 import time
@@ -30,6 +31,7 @@ class Config:
     merger_model: str | None = None  # resumes the planner's session on this model
     worker_model: str | None = None  # the review-node units
     group_id: str | None = None  # every run joins this session group
+    planner_retention: str | None = None  # a retention class for the planner's session (--plan-only: scratch)
     budget_reached: bool = False  # a run met the group's budget: start nothing more
     unit_timeout: float | None = None
     retry_delay: float = 60.0
@@ -86,14 +88,19 @@ async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[st
 
 def _left_out_entry(item: Any) -> dict[str, Any]:
     if isinstance(item, dict):
-        return {"paths": [p for p in item.get("paths") or [] if isinstance(p, str)], "why": str(item.get("why", ""))}
+        return {"paths": [norm_path(p) for p in item.get("paths") or [] if isinstance(p, str)], "why": str(item.get("why", ""))}
     return {"paths": [], "why": str(item)}
+
+
+def norm_path(path: str) -> str:
+    """One spelling per path, lexically: `./src/` is `src`, and `` or `.` the reviewed directory itself."""
+    return posixpath.normpath(path.strip()) if path.strip() else "."
 
 
 def path_exists(workdir: str, path: str) -> bool:
     """A unit path must name something on disk, inside the reviewed directory."""
-    p = path.strip().strip("/")
-    if not p or path.strip().startswith("/") or ".." in PurePosixPath(p).parts:
+    p = norm_path(path)
+    if p.startswith("/") or ".." in PurePosixPath(p).parts:
         return False
     return (Path(workdir) / p).exists()
 
@@ -104,8 +111,8 @@ def _units_and_left_out(cfg: Config, r: dict[str, Any]) -> tuple[list[dict[str, 
     for u in r.get("units") or []:
         name = u.get("name", "")
         paths = [p for p in u.get("paths") or [] if isinstance(p, str)]
-        good = [p for p in paths if path_exists(cfg.workdir, p)]
-        bad = [p for p in paths if p not in good]
+        good = list(dict.fromkeys(norm_path(p) for p in paths if path_exists(cfg.workdir, p)))
+        bad = [p for p in paths if not path_exists(cfg.workdir, p)]
         if bad:
             cfg.warn(f"plan: unit {name!r}: dropping paths that do not exist: {', '.join(bad)}")
         if good:
@@ -123,7 +130,8 @@ def _units_and_left_out(cfg: Config, r: dict[str, Any]) -> tuple[list[dict[str, 
 async def plan(cfg: Config, request: str) -> Plan:
     cfg.log(f"plan: {request!r}")
     run = await _run_with_retry(
-        cfg, "plan", PLANNER, {"request": request, "max_units": cfg.max_units}, model=cfg.planner_model
+        cfg, "plan", PLANNER, {"request": request, "max_units": cfg.max_units}, model=cfg.planner_model,
+        retention=cfg.planner_retention,
     )
     if run.result is None:
         raise PipelineError(f"planning failed ({node.describe_exit(run.exit_code)}): {run.reason}")
@@ -176,12 +184,13 @@ class Outcome:
 
 
 def _entries(workdir: str, path: str) -> list[str]:
-    """A directory's entries, hidden ones skipped; [] for a file."""
-    d = Path(workdir) / path.strip().strip("/")
-    if not d.is_dir():
+    """A directory's entries, hidden ones skipped; [] for a file or one that cannot be listed."""
+    base = norm_path(path)
+    try:
+        names = sorted(e.name for e in (Path(workdir) / base).iterdir() if not e.name.startswith("."))
+    except OSError:  # a file, gone, or unreadable: the unit is just not splittable
         return []
-    base = path.strip().strip("/")
-    return sorted(f"{base}/{e.name}" for e in d.iterdir() if not e.name.startswith("."))
+    return names if base == "." else [f"{base}/{n}" for n in names]
 
 
 def split_unit(unit: Unit, workdir: str) -> list[Unit] | None:
@@ -241,11 +250,11 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             n = len(res.get("findings") or [])
             listed = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
             # A reviewer may write prose there; only real paths get a follow-up, or count as unreached.
-            rest = [p for p in listed if path_exists(cfg.workdir, p)]
-            if len(rest) < len(listed):
-                res["not_covered"] = rest
-                res["not_covered_invalid"] = [p for p in listed if p not in rest]
-                cfg.warn(f"{unit.id}: not_covered entries that are not paths, ignored: {res['not_covered_invalid']}")
+            rest = list(dict.fromkeys(norm_path(p) for p in listed if path_exists(cfg.workdir, p)))
+            res["not_covered"] = rest  # one spelling, as unit paths have, so coverage compares like with like
+            if invalid := [p for p in listed if not path_exists(cfg.workdir, p)]:
+                res["not_covered_invalid"] = invalid
+                cfg.warn(f"{unit.id}: not_covered entries that are not paths, ignored: {invalid}")
             partial = " (last round)" if run.exit_code == node.TURN_CEILING else ""
             cfg.log(f"{unit.id}: done{partial}, {n} findings, {len(rest)} not covered [{elapsed:.0f}s]")
             if rest and not unit.followup:

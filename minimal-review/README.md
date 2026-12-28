@@ -53,9 +53,11 @@ request: `minimal group create --tool minimal-review --title "<request>"
 --retention runs` before planning, `--group <id>` on every run, and `minimal
 group finish --status ok|partial|failed --output <report.md>` on every way
 out, an interrupt included. It needs a minimal with session groups; an older
-one is refused. A group error at run time is a warning: the review runs
-ungrouped. `--no-group` turns grouping off; `--retention CLASS` sets the
-group's class.
+one is refused. A group error at run time is a warning (shown even with
+`-q`): the review runs ungrouped -- unless `--max-usd` was given, which needs
+the group to be enforced, so the review does not start. `--no-group` turns
+grouping off; `--retention CLASS` sets the group's class. `--plan-only`
+creates no group.
 
 `--max-usd X` is the group's budget (`cost-tracker.group_max_usd`, inherited
 by every member). A run that meets it is stopped (`[stopped
@@ -101,7 +103,7 @@ minimal-review main..HEAD
 minimal-review the uncommitted changes -j 2
 minimal-review "src/server for races and lock ordering" -n 8
 minimal-review --planner-model P/fast-model --worker-model P/smart-model --merger-model P/smart-model
-minimal-review --plan-only main..HEAD            # print the plan JSON, run nothing else
+minimal-review --plan-only main..HEAD            # print the plan JSON; no reviewers, nothing kept
 ```
 
 | Option | Default | |
@@ -120,11 +122,11 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `--retention CLASS` | `runs` | retention class of the session group |
 | `--max-usd USD` | none | the whole review's budget (needs the group) |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |
-| `--plan-only` | | print the plan as JSON; run no reviewers |
+| `--plan-only` | | print the plan as JSON; run no reviewers, create no group, and keep no session (the planner runs with retention `scratch`) |
 | `--full-report` | | put minor details, reporting units and per-unit checks in the markdown |
 | `--install-presets [--force]` | | install the presets and exit |
 | `--no-preset-check` | | skip checking the presets are in the config dir |
-| `-q, --quiet` | | no progress on stderr |
+| `-q, --quiet` | | no progress on stderr; warnings and errors still print |
 | `--version` | | |
 
 Exit codes: 0 reviewed · 1 failed (planning, presets missing, nothing reviewed) · 2 usage ·

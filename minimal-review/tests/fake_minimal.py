@@ -38,8 +38,6 @@ if argv[:1] == ["group"]:
     if sub == "create":
         print(json.dumps({"id": "01GROUPULID", "name": "minimal-review-2026-12-27",
                           "title": flag("--title"), "project": os.getcwd()}))
-    elif sub == "rename":
-        print(json.dumps({"id": argv[2], "name": argv[3] + "-7k2q", "project": os.getcwd()}))  # collision suffix
     sys.exit(0)
 
 # `minimal plugin call cost-tracker totals {"group": ID}`: the group's spend.
@@ -56,12 +54,8 @@ if argv[:3] == ["plugin", "call", "cost-tracker"]:
 agent = flag("--agent")
 resume = flag("--resume")
 model = flag("--model")
-text = sys.stdin.read()
-try:
-    payload = json.loads(text)
-except json.JSONDecodeError:
-    payload = text  # a follow-up turn's text, e.g. the plan repair
-log_call({"agent": agent, "resume": resume, "model": model, "group": flag("--group"), "input": payload})
+payload = json.loads(sys.stdin.read())
+log_call({"agent": agent, "resume": resume, "model": model, "group": flag("--group"), "retention": flag("--retention"), "input": payload})
 
 
 def out(result, session, code=0):
@@ -79,8 +73,6 @@ def fail(code, reason, session="S-x"):
 
 if agent == "review-planner":
     plan_file = state / "plan.json"
-    if resume and (state / "plan2.json").exists():  # the repair round
-        plan_file = state / "plan2.json"
     if os.environ.get("FAKE_PLAN_FAIL"):
         fail(7, "range does not resolve", "S-plan")
     out(json.loads(plan_file.read_text()), "S-plan")

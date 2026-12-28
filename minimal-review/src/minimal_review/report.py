@@ -39,6 +39,8 @@ FULL, PARTIAL, NOT_REVIEWED = "full", "partial", "not reviewed"
 
 def _under(path: str, base: str) -> bool:
     base = base.rstrip("/")
+    if base in ("", "."):  # the reviewed directory itself
+        return True
     return path == base or path.startswith(base + "/")
 
 
@@ -91,7 +93,7 @@ def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
 def _git(workdir: str, *args: str) -> str | None:
     try:
         proc = subprocess.run(["git", *args], cwd=workdir, capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired, ValueError):  # ValueError: undecodable output, a NUL in an argument
         return None
     return proc.stdout if proc.returncode == 0 else None
 
@@ -174,7 +176,7 @@ def render_markdown(
             if not f.get("verified"):
                 tags.append("inferred")
             tag = f" ({'; '.join(tags)})" if tags else ""
-            w(f"{i}. **{f.get('summary', '').strip()}** `{_loc(f)}`{tag}")
+            w(f"{i}. **{_one_line(f.get('summary', ''))}** {_code(_loc(f))}{tag}")
             if f.get("detail") and not brief:
                 w(_indent(f["detail"]))
         w("")
@@ -210,7 +212,7 @@ def render_markdown(
         w("## Dropped at merge\n")
         for d in merged.dropped:
             units = f" ({', '.join(sorted(d.get('units') or []))})" if full and d.get("units") else ""
-            w(f"- {d.get('summary', '')} -- {d.get('reason', '')}{units}")
+            w(f"- {_one_line(d.get('summary', ''))} -- {_one_line(d.get('reason', ''))}{units}")
         w("")
 
     if full:

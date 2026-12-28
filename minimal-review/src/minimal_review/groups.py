@@ -68,7 +68,7 @@ def _call(minimal_cmd: list[str], args: list[str], cwd: str) -> dict:
 
 def create(
     minimal_cmd: list[str], cwd: str, retention: str | None, title: str, log: Callable[[str], None],
-    max_usd: float | None = None,
+    max_usd: float | None = None, warn: Callable[[str], None] | None = None,
 ) -> Group | None:
     """The new group, or None after a warning. Raises Unsupported on a minimal without groups.
 
@@ -84,7 +84,7 @@ def create(
     try:
         data = _call(minimal_cmd, args, cwd)
     except RuntimeError as e:
-        log(f"group: could not create one ({e}); running ungrouped")
+        (warn or log)(f"group: could not create one ({e})")
         return None
     group = Group(str(data["id"]), str(data.get("name") or data["id"]), str(data.get("title") or title))
     log(f"group: {group.name} ({group.id}) -- {group.title}")
@@ -92,7 +92,8 @@ def create(
 
 
 def finish(
-    minimal_cmd: list[str], cwd: str, group: Group, status: str, output: str | None, log: Callable[[str], None]
+    minimal_cmd: list[str], cwd: str, group: Group, status: str, output: str | None, log: Callable[[str], None],
+    warn: Callable[[str], None] | None = None,
 ) -> None:
     args = ["finish", group.id, "--status", status]
     if output:
@@ -100,12 +101,14 @@ def finish(
     try:
         _call(minimal_cmd, args, cwd)
     except (RuntimeError, Unsupported) as e:
-        log(f"group: could not finish {group.name} ({e})")
+        (warn or log)(f"group: could not finish {group.name} ({e})")
         return
     log(f"group: {group.name} finished ({status})")
 
 
-def cost(minimal_cmd: list[str], cwd: str, group: Group, log: Callable[[str], None]) -> dict | None:
+def cost(
+    minimal_cmd: list[str], cwd: str, group: Group, log: Callable[[str], None], warn: Callable[[str], None] | None = None
+) -> dict | None:
     """The group's spend from cost-tracker: total, and per member. None after a warning."""
     try:
         proc = subprocess.run(
@@ -118,7 +121,7 @@ def cost(minimal_cmd: list[str], cwd: str, group: Group, log: Callable[[str], No
         if not isinstance(data, dict) or "total_cost" not in data:
             raise RuntimeError(f"no total_cost in {proc.stdout.strip()[:200]!r}")
     except (OSError, subprocess.TimeoutExpired, RuntimeError, json.JSONDecodeError) as e:
-        log(f"group: could not read its cost ({e})")
+        (warn or log)(f"group: could not read its cost ({e})")
         return None
     return {
         "total_usd": data["total_cost"],

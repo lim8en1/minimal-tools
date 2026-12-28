@@ -73,11 +73,16 @@ def install(force: bool = False) -> tuple[list[str], bool]:
         try:
             text = shipped_text(name)
             if dest.exists():
-                if _read(dest) == text:
+                current = _read(dest)
+                if current == text:
                     lines.append(f"{dest}: up to date")
                     continue
                 if not force:
-                    lines.append(f"{dest}: differs from the shipped version, left alone (--force replaces it, keeping a .bak)")
+                    if current is None:  # not something a run can use either
+                        ok = False
+                        lines.append(f"{dest}: cannot be read as UTF-8, left alone (--force replaces it, keeping a .bak)")
+                    else:
+                        lines.append(f"{dest}: differs from the shipped version, left alone (--force replaces it, keeping a .bak)")
                     continue
                 bak = _backup_path(dest)
                 shutil.copy2(dest, bak)
@@ -88,7 +93,10 @@ def install(force: bool = False) -> tuple[list[str], bool]:
         except (OSError, UnicodeDecodeError) as e:
             ok = False
             lines.append(f"{dest}: not installed: {e}")
-            tmp.unlink(missing_ok=True)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     if not (agents / "review-node.md").exists():
         ok = False
         lines.append(f"{agents / 'review-node.md'}: missing -- it ships with minimal (bundled/agents/review-node.md)")
@@ -106,6 +114,8 @@ def check() -> tuple[list[str], list[str]]:
             errors.append(f"preset {name} not found at {path}: {hint}")
         elif (current := _read(path)) is None:
             errors.append(f"preset {name} at {path} cannot be read as UTF-8")
-        elif name in SHIPPED and current != _shipped_or_none(name):
+        elif name in SHIPPED and (shipped := _shipped_or_none(name)) is None:
+            errors.append(f"the {name} preset packaged with minimal-review cannot be read: reinstall minimal-review")
+        elif name in SHIPPED and current != shipped:
             warnings.append(f"{path} differs from the version this tool ships (`--install-presets --force` updates it)")
     return errors, warnings

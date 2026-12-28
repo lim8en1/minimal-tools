@@ -22,7 +22,7 @@ DEFAULT_REQUEST = "Review this repository."
 
 EXIT_OK = 0
 EXIT_FAILED = 1  # also: nothing was reviewed
-EXIT_PARTIAL = 3  # some units not reviewed, or the merge fell back
+EXIT_PARTIAL = 3  # units or paths not reviewed, or the merge fell back or ran out of rounds
 EXIT_INTERRUPTED = 130
 
 
@@ -52,7 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="minimal-review",
         description="Plan a code review, run one headless review-node per unit in parallel, "
         "merge the results on the planner's session, and write a report.",
-        epilog="Exit codes: 0 reviewed, 1 failed, 2 usage, 3 partial (units not reviewed or merge fell back), 130 interrupted.",
+        epilog="Exit codes: 0 reviewed, 1 failed, 2 usage, 3 partial (units or paths not reviewed, or the merge "
+        "fell back or ran out of rounds), 130 interrupted.",
     )
     p.add_argument("request", nargs="*", help=f"what to review, free-form (default: {DEFAULT_REQUEST!r}); "
                    "e.g. 'main..HEAD', 'the uncommitted changes', 'src/auth for races'")
@@ -73,7 +74,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--full-report", action="store_true",
                    help="also put minor findings' detail, reporting units and each unit's checks in the markdown "
                    "(the .json always has them)")
-    p.add_argument("--plan-only", action="store_true", help="print the plan as JSON and stop")
+    p.add_argument("--plan-only", action="store_true",
+                   help="print the plan as JSON and stop; keeps nothing (no group, the planner's session is not retained)")
     p.add_argument("--no-group", action="store_true",
                    help="do not put the review's sessions in a minimal session group")
     p.add_argument("--retention", default="runs", metavar="CLASS",
@@ -127,7 +129,7 @@ async def _run(
     data = report.to_json(request, the_plan, outcomes, merged, date, snapshot)
     if group:
         data["group"] = {"id": group.id, "name": group.name, "title": group.title}
-    cost = groups.cost(cfg.minimal_cmd, cfg.workdir, group, cfg.log) if group else None
+    cost = groups.cost(cfg.minimal_cmd, cfg.workdir, group, cfg.log, cfg.warn) if group else None
     data["cost"] = cost
     target = md_path
     try:
@@ -199,8 +201,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"minimal-review: {e}", file=sys.stderr)
             return EXIT_FAILED
 
-    if args.max_usd is not None and args.no_group:
-        parser.error("--max-usd is the session group's budget: it cannot go with --no-group")  # exits 2
+    if args.max_usd is not None and (args.no_group or args.plan_only):
+        parser.error("--max-usd is the session group's budget: it cannot go with --no-group or --plan-only")  # exits 2
 
     workdir = Path(args.workdir)
     if not workdir.is_dir():
@@ -229,13 +231,23 @@ def main(argv: list[str] | None = None) -> int:
         log=log,
     )
     request = " ".join(args.request).strip() or DEFAULT_REQUEST
+    # --plan-only keeps nothing: no group, and the planner's session is purged when it ends.
+    grouped = not (args.no_group or args.plan_only)
+    if args.plan_only:
+        cfg.planner_retention = "scratch"
     try:
-        group = None if args.no_group else groups.create(
-            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log, max_usd=args.max_usd
-        )
+        group = groups.create(
+            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log,
+            max_usd=args.max_usd, warn=cfg.warn,
+        ) if grouped else None
     except groups.Unsupported as e:
         print(f"minimal-review: this minimal has no session groups ({e}); update minimal, "
               "or pass --no-group", file=sys.stderr)
+        return EXIT_FAILED
+    if grouped and group is None and args.max_usd is not None:
+        # The budget lives on the group: without one, nothing would enforce it.
+        print("minimal-review: --max-usd needs the session group, which could not be created; "
+              "not starting the review", file=sys.stderr)
         return EXIT_FAILED
     cfg.group_id = group.id if group else None
     written: list[Path] = []
@@ -253,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         if group:
             status = {EXIT_OK: "ok", EXIT_PARTIAL: "partial"}.get(code, "failed")
             output = str(written[0].resolve()) if written else None
-            groups.finish(cfg.minimal_cmd, cfg.workdir, group, status, output, log)
+            groups.finish(cfg.minimal_cmd, cfg.workdir, group, status, output, log, cfg.warn)
     return code
 
 

@@ -116,7 +116,8 @@ are all it knows.
    headers, the diff hunks, commit messages -- not implementations in full;
    the reviewers read those. Make every call you already know you need in the
    same round. Mapping is done when you can put every path in scope in a
-   unit or in `left_out` and write each unit's intent: then submit.
+   unit or in `left_out` and write each unit's intent: then submit (or, when
+   nothing in scope is left to review, call `report_failure` as below).
 
    View a file with the `read` tool, an `offset`/`limit` for a stretch of it,
    and a file at another commit with `git show <commit>:<path>`; search with
@@ -135,8 +136,9 @@ are all it knows.
    over the limit cannot be split: make it a unit of its own, and name in its
    intent the functions or sections that matter most. Tests go in the
    unit of the code they test, docs with the code they describe. A file the
-   range deletes gets no unit: when something replaces it, it is reviewed in
-   that unit; otherwise list it in `left_out` as deleted.
+   range deletes is in no unit's `paths` (those must exist on disk): when
+   something replaces it, name it in that unit's intent; otherwise list it in
+   `left_out` as deleted.
    Generated, vendored and lock files get no unit; they go in `left_out`.
 
    When the scope has several units, add one more for the contracts between
@@ -148,8 +150,7 @@ are all it knows.
    has no diff for the reviewer to read: put it in a unit and say in that
    unit's intent that it is new and untracked and must be read whole.
 4. **Limit.** Plan at most `max_units` units, the contracts unit included;
-   with room for only one or two, leave the contracts unit out and say so in
-   `left_out`. When the scope needs more, plan the code that decides what is
+   with room for only one or two, leave the contracts unit out. When the scope needs more, plan the code that decides what is
    allowed, or touches the user's data, first, and put the rest in
    `left_out`.
 5. **Briefs.** Each unit's fields:
@@ -164,9 +165,9 @@ are all it knows.
      correct behaviour looks like, naming verbatim in backticks the functions,
      types and invariants the headers and diffs you read show, so it stands
      on its own. The reviewer judges the code against it, so a wrong claim
-     becomes a wrong finding: state as fact only what the request, the commit
-     messages, the docs or the diffs you read show, and put anything you
-     would have to infer as a question for the reviewer ("check what happens
+     becomes a wrong finding: state as fact only what you read -- the
+     request, the headers, the diffs, the docs, the commit messages -- and
+     put anything you would have to infer as a question for the reviewer ("check what happens
      when a unit cannot be split"), not as a claim about the code.
 
 **Submit** with `submit_result`. The plan's own fields, each with its size:
