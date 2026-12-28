@@ -26,7 +26,15 @@ def config_dir() -> Path:
 
 
 def shipped_text(name: str) -> str:
-    return resources.files("minimal_review").joinpath("presets", f"{name}.md").read_text(encoding="utf-8")
+    # One name per joinpath: several at once needs Python 3.11 on some resource readers.
+    return resources.files("minimal_review").joinpath("presets").joinpath(f"{name}.md").read_text(encoding="utf-8")
+
+
+def _shipped_or_none(name: str) -> str | None:
+    try:
+        return shipped_text(name)
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 def _read(path: Path) -> str | None:
@@ -47,15 +55,23 @@ def _backup_path(dest: Path) -> Path:
     return bak
 
 
-def install(force: bool = False) -> list[str]:
-    """Copy the shipped presets in; never overwrite an edited one unless `force`."""
+def install(force: bool = False) -> tuple[list[str], bool]:
+    """Copy the shipped presets in; never overwrite an edited one unless `force`.
+
+    Returns the lines to print, and whether every preset a run needs is in
+    place (an edited copy left alone counts: it is the user's choice).
+    """
     agents = config_dir() / "agents"
-    agents.mkdir(parents=True, exist_ok=True)
-    lines = []
+    try:
+        agents.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        return [f"{agents}: cannot create it: {e}"], False
+    lines, ok = [], True
     for name in SHIPPED:
         dest = agents / f"{name}.md"
-        text = shipped_text(name)
+        tmp = dest.with_name(f".{dest.name}.tmp")
         try:
+            text = shipped_text(name)
             if dest.exists():
                 if _read(dest) == text:
                     lines.append(f"{dest}: up to date")
@@ -66,15 +82,17 @@ def install(force: bool = False) -> list[str]:
                 bak = _backup_path(dest)
                 shutil.copy2(dest, bak)
                 lines.append(f"{dest}: previous copy kept as {bak.name}")
-            tmp = dest.with_name(f".{dest.name}.tmp")
             tmp.write_text(text, encoding="utf-8")
             os.replace(tmp, dest)  # atomic: an interrupted install leaves the old file
             lines.append(f"{dest}: installed")
-        except OSError as e:
+        except (OSError, UnicodeDecodeError) as e:
+            ok = False
             lines.append(f"{dest}: not installed: {e}")
+            tmp.unlink(missing_ok=True)
     if not (agents / "review-node.md").exists():
+        ok = False
         lines.append(f"{agents / 'review-node.md'}: missing -- it ships with minimal (bundled/agents/review-node.md)")
-    return lines
+    return lines, ok
 
 
 def check() -> tuple[list[str], list[str]]:
@@ -88,6 +106,6 @@ def check() -> tuple[list[str], list[str]]:
             errors.append(f"preset {name} not found at {path}: {hint}")
         elif (current := _read(path)) is None:
             errors.append(f"preset {name} at {path} cannot be read as UTF-8")
-        elif name in SHIPPED and current != shipped_text(name):
+        elif name in SHIPPED and current != _shipped_or_none(name):
             warnings.append(f"{path} differs from the version this tool ships (`--install-presets --force` updates it)")
     return errors, warnings

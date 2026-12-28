@@ -51,6 +51,12 @@ class Plan:
     session_id: str | None
 
 
+def unit_order(o: "Outcome") -> tuple[int, str]:
+    """Plan order: u02 < u02+rest < u02.1 < u02.2 < u10."""
+    m = re.match(r"u(\d+)", o.unit.id)
+    return (int(m.group(1)) if m else 0, o.unit.id)
+
+
 def slug(text: str, fallback: str = "review") -> str:
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return s[:60].strip("-") or fallback
@@ -208,7 +214,8 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             give_up(unit, run, attempts, run.reason)
         elif code in (node.TURN_CEILING, node.NO_RESULT, None):
             # Too big for one reviewer: split in two, launch each half once.
-            halves = split_unit(unit, cfg.workdir, rng) if unit.can_split else None
+            # split_unit may run git: off the event loop, so other reviewers' timers keep running.
+            halves = await asyncio.to_thread(split_unit, unit, cfg.workdir, rng) if unit.can_split else None
             what = "timed out" if run.timed_out else node.describe_exit(code)
             if halves:
                 cfg.log(f"{unit.id}: {what} without a result; splitting into {', '.join(h.id for h in halves)}")
@@ -258,11 +265,13 @@ def merge_input(outcomes: list[Outcome]) -> dict[str, Any]:
     return {
         "results": [
             {"unit": o.unit.id, "scope": o.result.get("scope", ""), "findings": o.result.get("findings", [])}
-            for o in outcomes
+            for o in sorted(outcomes, key=unit_order)
             if o.result is not None
         ],
         "not_reviewed": [
-            {"unit": o.unit.id, "paths": o.unit.paths, "reason": o.reason} for o in outcomes if o.result is None
+            {"unit": o.unit.id, "paths": o.unit.paths, "reason": o.reason}
+            for o in sorted(outcomes, key=unit_order)
+            if o.result is None
         ],
     }
 
@@ -275,7 +284,7 @@ def _sort_findings(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def mechanical_merge(outcomes: list[Outcome], note: str) -> Merged:
     """Exact-duplicate removal only: what the report falls back to."""
     seen: dict[tuple[str, int, str], dict[str, Any]] = {}
-    for o in outcomes:
+    for o in sorted(outcomes, key=unit_order):  # the first copy in plan order, not finish order
         for f in (o.result or {}).get("findings") or []:
             key = (f.get("file", ""), int(f.get("line", 0) or 0), f.get("summary", "").strip().lower())
             if key in seen:

@@ -114,15 +114,17 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
     # so the JSON never overwrites the markdown or an unrelated <stem>.json.
     json_path = md_path.with_suffix(".json") if md_path.suffix == ".md" else md_path.with_name(md_path.name + ".json")
     data = report.to_json(request, the_plan, outcomes, merged, date)
+    target = md_path
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(
             report.render_markdown(request, the_plan, outcomes, merged, date, full=args.full_report), encoding="utf-8"
         )
+        target = json_path
         json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     except OSError as e:
         # Do not lose a finished review to a bad path: the JSON goes to stdout.
-        print(f"minimal-review: cannot write the report to {md_path}: {e}; the review follows as JSON", file=sys.stderr)
+        print(f"minimal-review: cannot write {target}: {e}; the review follows as JSON", file=sys.stderr)
         print(json.dumps(data, indent=2))
         return EXIT_FAILED
 
@@ -135,16 +137,20 @@ async def _run(args: argparse.Namespace, cfg: pipeline.Config, request: str) -> 
         print(f"  [{f.get('severity')}] {loc} -- {f.get('summary')}")
     minor = len(merged.findings) - len(top)
     not_reviewed = sum(not o.reviewed for o in outcomes)
+    # Paths no unit reached -- a unit's leftovers its follow-up missed too -- make it partial.
+    unreached = sum(st != report.FULL for st, _ in report.file_coverage(outcomes).values())
     tail = [f"{len(top)} blocking/major", f"{minor} minor"]
     if not_reviewed:
         tail.append(f"{not_reviewed} units not reviewed")
+    if unreached:
+        tail.append(f"{unreached} paths not fully reviewed")
     if merged.note:
         tail.append("merge: " + merged.note)
     print("  " + ", ".join(tail))
     merge_partial = bool(merged.note)  # fell back to unmerged, or submitted on its last round
     if not any(o.reviewed for o in outcomes):
         return EXIT_FAILED  # nothing was reviewed: never report that as clean
-    return EXIT_PARTIAL if not_reviewed or merge_partial else EXIT_OK
+    return EXIT_PARTIAL if not_reviewed or unreached or merge_partial else EXIT_OK
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -152,18 +158,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.install_presets:
-        for line in presets.install(force=args.force):
+        lines, ok = presets.install(force=args.force)
+        for line in lines:
             print(line)
         print("A running minimal server keeps the presets it has already loaded: restart it "
               "(minimal-server) so an updated preset takes effect.")
-        return EXIT_OK
+        return EXIT_OK if ok else EXIT_FAILED
 
     log = (lambda _msg: None) if args.quiet else (lambda msg: print(f"[minimal-review] {msg}", file=sys.stderr, flush=True))
 
     if not args.no_preset_check:
         errors, warnings = presets.check()
-        for w in warnings:
-            log(f"warning: {w}")
+        for w in warnings:  # not through `log`: -q silences progress, not warnings
+            print(f"minimal-review: warning: {w}", file=sys.stderr)
         if errors:
             for e in errors:
                 print(f"minimal-review: {e}", file=sys.stderr)

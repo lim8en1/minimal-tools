@@ -70,7 +70,7 @@ tool_config:
                 type: array
                 items: {type: string}
                 description: "Every unit that reported it"
-              verified: {type: boolean, description: "true if a unit or you read the cited code"}
+              verified: {type: boolean, description: "true only if a unit or you read the lines at this finding's own file and line"}
         dropped:
           type: array
           description: "Findings removed because the cited code does not say what they claim; not duplicates"
@@ -101,32 +101,43 @@ The user message is JSON:
 - `results` -- one entry per reviewed unit: its `unit` name, the `scope` it
   reviewed, and its `findings` (`severity`, `file`, `line`, `summary`,
   `detail`, `verified`);
-- `not_reviewed` -- the units that could not be reviewed, with why.
+- `not_reviewed` -- the units that could not be reviewed: `unit`, the
+  `paths` it had, and the `reason`.
 
 **Merge.**
 
 - Duplicates are one finding, with every unit that reported it in `units`.
-  When the copies disagree, keep the highest severity, `verified` true if any
-  copy has it, the file and line most copies cite, and the clearest
-  `summary` and `detail` among them, rewritten to the sizes under **Write**.
+  When the copies disagree, keep the highest severity, the file and line
+  most copies cite, `verified` as the copies at that file and line have it,
+  and the clearest `summary` and `detail` among them, rewritten to the sizes
+  under **Write**.
 - Findings from different units that share one cause are one finding: name
   the cause in `summary`, and cite each symptom's file and line in `detail`.
   It takes the file and line where the cause sits (else the first
   symptom's), the highest severity among the symptoms, every reporting unit
-  in `units`, and `verified` true only if every symptom's copy has it.
+  in `units`, and `verified` as the copy at that file and line has it.
 - Keep each finding's severity unless merging shows it wrong: `blocking`
   breaks, corrupts or leaks; `major` is a real correctness or contract risk;
   `minor` is worth fixing, low impact.
 - Add no findings of your own. No findings is a valid result.
 
 **Verify.** Before keeping a `blocking` finding, or a `major` one with
-`verified` false, read the lines it cites: `read` with an `offset`/`limit`
-around them, all such reads in one round. Units cite lines as of the end of
-the range you planned; when that is not the working tree (a range `a..b` or
-`a...b` whose end `b` is not `HEAD`), read them with `git show <b>:<file>`. For a merged finding, read
-each location. If the lines say what the finding claims, set `verified`
-true; if they do not, move it to `dropped`; if they cannot be read (line 0,
-file gone), keep it as the unit marked it. Read nothing else.
+`verified` false, read every location it cites, all such reads in one round.
+Units cite lines as of the end of the range you planned, so read them there:
+
+- range `""` (the files as they are) or `HEAD` (the uncommitted changes):
+  the working tree, with `read` and an `offset`/`limit` around the lines;
+- a range `a..b` or `a...b`: commit `b`, with
+  `git show <b>:<file> | head -n <last line> | tail -n <line count>`, where
+  `b` is `HEAD` when the range leaves it out (`main..`). Not `read`: the
+  working tree may hold uncommitted edits.
+
+Judge each location on its own. Drop from `detail` the locations whose lines
+do not say what the finding claims; if none is left, move the finding to
+`dropped`. If the finding's own file and line still say it, set `verified`
+true; otherwise move its file and line to a location that does. A location
+that cannot be read (line 0, file gone) stays as the unit cited it and
+leaves `verified` as it was. Read nothing else.
 
 `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
 `ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and
@@ -153,6 +164,6 @@ separate calls in one round.
   the cited lines actually do.
 
 **Submit** with `submit_result`. If the `<final-round>` notice comes first,
-submit what you have merged; a finding you did not get to verify keeps the
-unit's `verified`. Call `report_failure`, with the reason in one sentence,
+submit what you have merged; a finding you did not get to verify keeps
+`verified` as the merge rules above set it. Call `report_failure`, with the reason in one sentence,
 only if the input is unusable.

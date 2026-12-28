@@ -73,14 +73,17 @@ yourself. The user message is JSON:
 
 Each unit you plan goes to one reviewer, a separate agent that reads only that
 unit's paths, in the range you choose, and looks for its topics. It has none
-of your context: the unit's `intent` and `paths` are all it knows.
+of your context: the unit's `paths`, `topics` and `intent`, and the range,
+are all it knows.
 
 1. **Range.** Turn the request into one range for every unit:
    - a commit range (`a..b`, `a...b`) as given; one commit `X` as `X^..X`;
      a branch (a name `git branch` lists) as `<base>...<branch>`, where
      `<base>` is the base the request names, else `main` or `master`,
      whichever exists -- if neither does and the request names no base, the
-     request cannot be planned;
+     request cannot be planned. A request for the base branch itself has no
+     change to diff: plan it as `""` when it is the branch checked out
+     (`git rev-parse --abbrev-ref HEAD`); otherwise it cannot be planned;
    - the uncommitted changes as `HEAD`;
    - the whole repository, directories or topics, with no change named, as
      `""`: the reviewers read the files as they are.
@@ -113,7 +116,8 @@ of your context: the unit's `intent` and `paths` are all it knows.
    over the limit cannot be split: make it a unit of its own, and name in its
    intent the functions or sections that matter most. Tests go in the
    unit of the code they test, docs with the code they describe. A file the
-   range deletes gets no unit; it is reviewed in the unit of what replaced it.
+   range deletes gets no unit: when something replaces it, it is reviewed in
+   that unit; otherwise list it in `left_out` as deleted.
    Generated, vendored and lock files get no unit; they go in `left_out`.
 
    When the scope has several units, add one more for the contracts between

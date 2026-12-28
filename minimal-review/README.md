@@ -21,7 +21,8 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
      range changes, or all tracked ones) -- the halves are never split again,
      though they may be relaunched once after an error, like any unit;
    - exit 3/69: relaunch once after `--retry-delay`; exit 8 or other: relaunch
-     once at once; exit 7/65: not reviewed, with the reason.
+     once at once; exit 7/65, or a `--minimal-bin` that cannot start (127):
+     not reviewed, with the reason.
 3. **Merge** -- `minimal --resume S --agent review-merger`: the planner's own
    session, so the merger has the plan in context, with its own preset and
    output schema. It dedupes, merges findings sharing a cause, re-reads the
@@ -87,8 +88,8 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `--version` | | |
 
 Exit codes: 0 reviewed · 1 failed (planning, presets missing, nothing reviewed) · 2 usage ·
-3 partial (units not reviewed, or the merge fell back or stopped on its
-last round) · 130 interrupted. If the report cannot be written, the review is
+3 partial (units not reviewed, paths no unit reached, or the merge fell back
+or stopped on its last round) · 130 interrupted. If the report cannot be written, the review is
 printed to stdout as JSON (exit 1).
 Interrupting cancels the running nodes' turns (SIGINT through the protocol).
 

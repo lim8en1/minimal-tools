@@ -285,3 +285,63 @@ def test_default_report_path_is_per_day(env, monkeypatch):
     assert cli.main(args) == 0 and cli.main(args) == 0
     day = env.repo / ".minimal" / "code-reviews" / "20261227"
     assert sorted(p.name for p in day.iterdir()) == ["day-check-2.json", "day-check-2.md", "day-check.json", "day-check.md"]
+
+
+def test_coverage_directory_full_covers_failed_child():
+    from minimal_review.pipeline import Merged, Plan
+    from minimal_review.report import file_coverage, render_markdown
+    outcomes = [_outcome("u03-api", ["src/api.h"], None, 7, "boom"), _outcome("u01-src", ["src"], _res())]
+    cov = file_coverage(outcomes)
+    assert cov["src"] == ("full", "") and cov["src/api.h"] == ("full", "")  # u01 reviewed all of src
+    md = render_markdown("r", Plan("t", "", "", [], [], None), outcomes, Merged("", [], [], True), "d")
+    assert "**Other units not reviewed:**" in md and "- u03-api -- boom" in md
+
+
+def test_coverage_shared_directory_needs_every_unit_to_miss():
+    from minimal_review.report import file_coverage
+    cov = file_coverage([_outcome("u01-a", ["src"], _res(["src/a.c"])), _outcome("u02-b", ["src"], _res(["src/b.c"]))])
+    assert cov["src"] == ("full", "") and cov["src/a.c"] == ("full", "") and cov["src/b.c"] == ("full", "")
+    cov = file_coverage([_outcome("u01-a", ["src"], _res(["src/a.c"])), _outcome("u02-b", ["src"], _res(["src/a.c"]))])
+    assert cov["src"] == ("partial", "not reached: `src/a.c`")
+
+
+def test_multiline_reasons_stay_on_one_line():
+    from minimal_review.report import file_coverage
+    cov = file_coverage([_outcome("u01-a", ["a.c"], None, 3, "error: boom\n  at line 2")])
+    assert cov["a.c"] == ("not reviewed", "u01-a: error: boom at line 2")
+
+
+def test_leftover_paths_make_the_run_partial(env):
+    code, _, _, _ = env([unit("p", "partial.c")])  # its follow-up misses partial-rest again
+    assert code == 3
+
+
+def test_install_failure_exits_1(tmp_path, monkeypatch, capsys):
+    (tmp_path / "not-a-dir").write_text("x")
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path / "not-a-dir"))
+    assert cli.main(["--install-presets"]) == 1
+    assert "cannot create it" in capsys.readouterr().out
+
+
+def test_quiet_still_shows_preset_warnings(env, tmp_path, monkeypatch, capsys):
+    from minimal_review import presets
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path / "cfg"))
+    presets.install()
+    (tmp_path / "cfg" / "agents" / "review-node.md").write_text("x")
+    (tmp_path / "cfg" / "agents" / "review-planner.md").write_text("edited")
+    (env.repo.parent / "state" / "plan.json").write_text(json.dumps(
+        {"report_name": "q", "range": "", "purpose": "", "units": [unit("a", "a.c")], "left_out": []}))
+    cli.main(["-q", "--plan-only", "--minimal-bin", f"{sys.executable} {FAKE}", "-C", str(env.repo)])
+    assert "warning:" in capsys.readouterr().err
+
+
+def test_unique_path_keeps_the_json_pair_free(tmp_path):
+    from minimal_review.report import unique_path
+    (tmp_path / "r.json").write_text("{}")  # a leftover JSON without its markdown
+    assert unique_path(tmp_path / "r.md") == tmp_path / "r-2.md"
+
+
+def test_write_error_names_the_file_that_failed(env, tmp_path, capsys):
+    (tmp_path / "x.json").mkdir()  # the JSON cannot be written; the markdown can
+    code, _, _, _ = env([unit("a", "a.c")], "-o", str(tmp_path / "x.md"))
+    assert code == 1 and f"cannot write {tmp_path / 'x.json'}" in capsys.readouterr().err

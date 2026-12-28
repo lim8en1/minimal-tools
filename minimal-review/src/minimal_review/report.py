@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import datetime as _dt
-import re
 from pathlib import Path
 from typing import Any
 
+from . import pipeline
 from .pipeline import SEVERITIES, Merged, Outcome, Plan
 
 
@@ -24,7 +24,6 @@ def _indent(text: str, prefix: str = "   ") -> str:
 
 
 FULL, PARTIAL, NOT_REVIEWED = "full", "partial", "not reviewed"
-_RANK = {FULL: 0, PARTIAL: 1, NOT_REVIEWED: 2}
 
 
 def _under(path: str, base: str) -> bool:
@@ -32,57 +31,50 @@ def _under(path: str, base: str) -> bool:
     return path == base or path.startswith(base + "/")
 
 
-def _unit_order(o: Outcome) -> tuple[int, str]:
-    """u02 < u02.1 < u02+rest < u10: a unit before its halves and follow-up."""
-    m = re.match(r"u(\d+)", o.unit.id)
-    return (int(m.group(1)) if m else 0, o.unit.id)
+def _one_line(text: str) -> str:
+    """A reason or note as one line, so it cannot break a list item or quote."""
+    return " ".join(text.split())
+
+
+def _missed(o: Outcome) -> list[str]:
+    return [x for x in (o.result or {}).get("not_covered") or [] if isinstance(x, str) and x.strip()]
 
 
 def file_coverage(outcomes: list[Outcome]) -> dict[str, tuple[str, str]]:
-    """Each path's best status across the units that had it, and why when not full.
+    """Each path a unit had or missed: its status, and why when not full.
 
-    full: a unit reviewed it. partial: a directory some files under it were
-    not reached in. not reviewed: its unit failed, or no unit -- follow-ups
-    included -- got to it. Only `not_covered` says what a unit did not reach:
-    a unit that submits on its last round lists there what it did not get
-    to, so the rest of its paths are full (its exit code stays in the JSON).
-    Outcomes are taken in unit order, so the result does not depend on which
-    unit finished first; on a tie the later unit (a half, a follow-up) wins.
+    full: some reviewed unit had the path (or a directory holding it) and did
+    not list it in `not_covered`. partial: a directory reached that way, with
+    files under it that no unit reached. not reviewed: no unit reached it;
+    the reason comes from the last unit, in unit order, that failed on it or
+    missed it. Only `not_covered` says what a unit did not reach -- a unit
+    that submits on its last round lists there what it did not get to -- and
+    nothing depends on which unit finished first.
     """
-    best: dict[str, tuple[str, str]] = {}
-    unreached: dict[str, list[str]] = {}  # directory -> files under it its unit did not reach
+    ordered = sorted(outcomes, key=pipeline.unit_order)
+    done = [(o, _missed(o)) for o in ordered if o.reviewed]
+    failed = [o for o in ordered if not o.reviewed]
 
-    def put(path: str, status: str, why: str) -> bool:
-        if path not in best or _RANK[status] <= _RANK[best[path][0]]:
-            best[path] = (status, why)
-            unreached.pop(path, None)
-            return True
-        return False
+    def reached(path: str) -> bool:
+        return any(
+            any(_under(path, q) for q in o.unit.paths) and not any(_under(path, m) for m in missed)
+            for o, missed in done
+        )
 
-    for o in sorted(outcomes, key=_unit_order):
-        if not o.reviewed:
-            for path in o.unit.paths:
-                put(path, NOT_REVIEWED, f"{o.unit.id}: {o.reason}")
+    keys = list(dict.fromkeys([p for o in ordered for p in o.unit.paths] + [m for _, ms in done for m in ms]))
+    cov: dict[str, tuple[str, str]] = {}
+    for path in keys:
+        if reached(path):
+            gaps = sorted({m for _, ms in done for m in ms if m != path and _under(m, path) and not reached(m)})
+            cov[path] = (PARTIAL, "not reached: " + ", ".join(_code(m) for m in gaps)) if gaps else (FULL, "")
             continue
-        r = o.result or {}
-        missed = [x for x in r.get("not_covered") or [] if isinstance(x, str) and x.strip()]
-        for x in missed:
-            put(x, NOT_REVIEWED, f"not reached by {o.unit.id}")
-        for path in o.unit.paths:
-            if any(_under(path, x) for x in missed):
-                continue
-            inside = [x for x in missed if _under(x, path)]
-            if inside:
-                if put(path, PARTIAL, ""):
-                    unreached[path] = inside
-            else:
-                put(path, FULL, "")
-
-    # A directory is partial only for the files under it that nothing reached.
-    for path, inside in unreached.items():
-        still = [x for x in inside if best.get(x, (NOT_REVIEWED, ""))[0] != FULL]
-        best[path] = (PARTIAL, "not reached: " + ", ".join(_code(x) for x in still)) if still else (FULL, "")
-    return best
+        fails = [o for o in failed if any(_under(path, q) for q in o.unit.paths)]
+        if fails:
+            cov[path] = (NOT_REVIEWED, f"{fails[-1].unit.id}: {_one_line(fails[-1].reason)}")
+        else:
+            missers = [o for o, ms in done if any(_under(path, m) for m in ms)]
+            cov[path] = (NOT_REVIEWED, f"not reached by {missers[-1].unit.id}" if missers else "not reached")
+    return cov
 
 
 def render_markdown(
@@ -108,7 +100,7 @@ def render_markdown(
     if merged.verdict:
         w(merged.verdict)
     if merged.note:
-        w(f"\n> **Note:** {merged.note}")
+        w(f"\n> **Note:** {_one_line(merged.note)}")
     w("")
 
     for sev in SEVERITIES:
@@ -141,12 +133,13 @@ def render_markdown(
                 w(f"**{status.capitalize()}:**\n")
                 out.extend(f"- {_code(path)} -- {why}" for path, why in rows)
                 w("")
-        # A failed unit whose paths other units covered shows in no row above.
+        # A failed unit no row above names: its paths were reached by other
+        # units, or another failed unit's reason is the one shown for them.
         shown = {why.split(":", 1)[0] for st, why in cov.values() if st == NOT_REVIEWED}
-        hidden = [o for o in failed if o.unit.id not in shown]
+        hidden = [o for o in sorted(failed, key=pipeline.unit_order) if o.unit.id not in shown]
         if hidden:
-            w("**Units not reviewed** (their paths were covered by other units):\n")
-            out.extend(f"- {o.unit.id} -- {o.reason}" for o in hidden)
+            w("**Other units not reviewed:**\n")
+            out.extend(f"- {o.unit.id} -- {_one_line(o.reason)}" for o in hidden)
             w("")
         if the_plan.left_out:
             w("**Left out by the plan:**\n")
@@ -162,7 +155,7 @@ def render_markdown(
 
     if full:
         w("## Units\n")
-        for o in reviewed:
+        for o in sorted(reviewed, key=pipeline.unit_order):
             r = o.result or {}
             w(f"### {o.unit.id}\n")
             w(f"{', '.join(_code(p) for p in o.unit.paths)} · {', '.join(o.unit.topics)}\n")
@@ -211,12 +204,16 @@ def today() -> str:
 
 
 def unique_path(path: Path) -> Path:
-    """`path`, or `path` with -2, -3, ... before the suffix if it exists."""
-    if not path.exists():
+    """`path`, or `path` with -2, -3, ... before the suffix, so that neither it
+    nor the `.json` written beside it exists yet."""
+    def free(p: Path) -> bool:
+        return not p.exists() and not p.with_suffix(".json").exists()
+
+    if free(path):
         return path
     n = 2
     while True:
         candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
-        if not candidate.exists():
+        if free(candidate):
             return candidate
         n += 1

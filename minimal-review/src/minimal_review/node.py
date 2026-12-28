@@ -119,6 +119,7 @@ async def run_node(
     if model:
         argv += ["--model", model]
 
+    data = json.dumps(payload).encode()  # before the child exists: a bad payload leaks nothing
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -129,7 +130,6 @@ async def run_node(
         )
     except (OSError, ValueError) as e:
         return NodeRun(CANNOT_RUN, None, f"cannot run {argv[0]!r}: {e}", None)
-    data = json.dumps(payload).encode()
     timed_out = False
     try:
         stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(data), timeout)
