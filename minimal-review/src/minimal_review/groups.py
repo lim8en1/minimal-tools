@@ -67,12 +67,20 @@ def _call(minimal_cmd: list[str], args: list[str], cwd: str) -> dict:
 
 
 def create(
-    minimal_cmd: list[str], cwd: str, retention: str | None, title: str, log: Callable[[str], None]
+    minimal_cmd: list[str], cwd: str, retention: str | None, title: str, log: Callable[[str], None],
+    max_usd: float | None = None,
 ) -> Group | None:
-    """The new group, or None after a warning. Raises Unsupported on a minimal without groups."""
+    """The new group, or None after a warning. Raises Unsupported on a minimal without groups.
+
+    `max_usd` caps the whole review's spend: every member inherits the group's
+    `cost-tracker.group_max_usd`, and a run that meets it exits 8 with
+    `[stopped cost-tracker.group_budget]`.
+    """
     args = ["create", "--tool", TOOL, "--title", title, "--json"]
     if retention:
         args += ["--retention", retention]
+    if max_usd is not None:
+        args += ["--plugin-option", f"cost-tracker.group_max_usd={max_usd:g}"]
     try:
         data = _call(minimal_cmd, args, cwd)
     except RuntimeError as e:
@@ -95,3 +103,30 @@ def finish(
         log(f"group: could not finish {group.name} ({e})")
         return
     log(f"group: {group.name} finished ({status})")
+
+
+def cost(minimal_cmd: list[str], cwd: str, group: Group, log: Callable[[str], None]) -> dict | None:
+    """The group's spend from cost-tracker: total, and per member. None after a warning."""
+    try:
+        proc = subprocess.run(
+            [*minimal_cmd, "plugin", "call", "cost-tracker", "totals", json.dumps({"group": group.id})],
+            cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")
+        data = json.loads(proc.stdout)
+        if not isinstance(data, dict) or "total_cost" not in data:
+            raise RuntimeError(f"no total_cost in {proc.stdout.strip()[:200]!r}")
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, json.JSONDecodeError) as e:
+        log(f"group: could not read its cost ({e})")
+        return None
+    return {
+        "total_usd": data["total_cost"],
+        # False when some turn could not be priced: the total is then a floor.
+        "known": bool(data.get("total_cost_known", True)),
+        "currency": data.get("currency", "USD"),
+        "members": [
+            {"session_id": m.get("session_id"), "total_usd": m.get("total_cost"), "known": bool(m.get("total_cost_known", True))}
+            for m in data.get("members") or [] if isinstance(m, dict)
+        ],
+    }

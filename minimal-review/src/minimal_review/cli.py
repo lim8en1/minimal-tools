@@ -78,6 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not put the review's sessions in a minimal session group")
     p.add_argument("--retention", default="runs", metavar="CLASS",
                    help="retention class of the session group (default: runs)")
+    p.add_argument("--max-usd", type=_positive_float, metavar="USD",
+                   help="cap the whole review's spend (the session group's budget): once reached, "
+                   "no further unit starts and the run is partial")
     p.add_argument("--minimal-bin", default=os.environ.get("MINIMAL_BIN", "minimal"),
                    help="the minimal command, shell-split (default: $MINIMAL_BIN or 'minimal')")
     p.add_argument("--install-presets", action="store_true",
@@ -124,11 +127,15 @@ async def _run(
     data = report.to_json(request, the_plan, outcomes, merged, date, snapshot)
     if group:
         data["group"] = {"id": group.id, "name": group.name, "title": group.title}
+    cost = groups.cost(cfg.minimal_cmd, cfg.workdir, group, cfg.log) if group else None
+    data["cost"] = cost
     target = md_path
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(
-            report.render_markdown(request, the_plan, outcomes, merged, date, full=args.full_report, snapshot=snapshot),
+            report.render_markdown(
+                request, the_plan, outcomes, merged, date, full=args.full_report, snapshot=snapshot, cost=cost
+            ),
             encoding="utf-8",
         )
         target = json_path
@@ -152,6 +159,10 @@ async def _run(
     # Paths no unit reached -- a unit's leftovers its follow-up missed too -- make it partial.
     unreached = sum(st != report.FULL for st, _ in report.file_coverage(outcomes).values())
     tail = [f"{len(top)} blocking/major", f"{minor} minor"]
+    if cost:
+        tail.append(f"cost {report.money(cost)}")
+    if cfg.budget_reached:
+        tail.append("budget reached")
     if not_reviewed:
         tail.append(f"{not_reviewed} units not reviewed")
     if unreached:
@@ -190,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"minimal-review: {e}", file=sys.stderr)
             return EXIT_FAILED
 
+    if args.max_usd is not None and args.no_group:
+        parser.error("--max-usd is the session group's budget: it cannot go with --no-group")  # exits 2
+
     workdir = Path(args.workdir)
     if not workdir.is_dir():
         parser.error(f"no such directory: {workdir}")  # exits 2
@@ -219,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
     request = " ".join(args.request).strip() or DEFAULT_REQUEST
     try:
         group = None if args.no_group else groups.create(
-            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log
+            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log, max_usd=args.max_usd
         )
     except groups.Unsupported as e:
         print(f"minimal-review: this minimal has no session groups ({e}); update minimal, "

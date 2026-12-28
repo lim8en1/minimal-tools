@@ -12,6 +12,12 @@ from .scope import group_paths
 from .pipeline import SEVERITIES, Merged, Outcome, Plan
 
 
+def money(cost: dict[str, Any]) -> str:
+    """`$1.23`, or `>= $1.23` when some turn could not be priced (the total is a floor)."""
+    amount = f"${cost.get('total_usd', 0):.2f}" if cost.get("currency", "USD") == "USD" else f"{cost.get('total_usd', 0):.2f} {cost['currency']}"
+    return amount if cost.get("known", True) else f">= {amount}"
+
+
 def _code(s: str) -> str:
     return f"`{s}`" if s else "`(none)`"
 
@@ -126,6 +132,7 @@ def _state(the_plan: Plan, snap: dict[str, Any]) -> str:
 def render_markdown(
     request: str, the_plan: Plan, outcomes: list[Outcome], merged: Merged, date: str, full: bool = False,
     snapshot: dict[str, Any] | None = None,
+    cost: dict[str, Any] | None = None,
 ) -> str:
     """The review for a reader: findings first, gaps after, nothing else.
 
@@ -142,7 +149,8 @@ def render_markdown(
     w(f"# Review: {the_plan.report_name}\n")
     w(f"{date} · {rng} · {request}  ")
     w(f"{len(reviewed)} units reviewed" + (f", **{len(failed)} not reviewed**" if failed else "")
-      + " · " + ", ".join(f"{n} {sev}" for sev, n in counts.items()))
+      + " · " + ", ".join(f"{n} {sev}" for sev, n in counts.items())
+      + (f" · {money(cost)}" if cost else ""))
     w("")
     if merged.verdict:
         w(merged.verdict)

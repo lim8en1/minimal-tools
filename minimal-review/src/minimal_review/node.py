@@ -31,6 +31,9 @@ CANNOT_RUN = 127  # ours, not minimal's: the command could not be started
 
 _SESSION_RE = re.compile(r"\[session ([^\]\s]+)\]")
 _GROUP_LINE_RE = re.compile(r"\[group [^\]]*\]")  # printed when a run creates or joins a group
+# Printed when a plugin stopped the run (exit 8): `[stopped <plugin>.<code>]`, a documented contract.
+_STOPPED_RE = re.compile(r"\[stopped ([^\]\s]+)\]")
+GROUP_BUDGET = "cost-tracker.group_budget"
 # Grace period between SIGINT (which cancels the turn through the protocol)
 # and SIGKILL.
 _CANCEL_GRACE_S = 20.0
@@ -52,18 +55,29 @@ class NodeRun:
     timed_out: bool = False
 
     @property
+    def stop_code(self) -> str | None:
+        """`<plugin>.<code>` when a plugin stopped the run, e.g. `cost-tracker.group_budget`."""
+        for ln in self.stderr.splitlines():
+            if m := _STOPPED_RE.fullmatch(ln.strip()):
+                return m.group(1)
+        return None
+
+    @property
     def reason(self) -> str:
-        """The run's stderr minus the session line: why it failed, if it did."""
+        """The run's stderr minus minimal's status lines: why it failed, if it did."""
         lines = [
             ln for ln in self.stderr.splitlines()
             if ln.strip()
             and not _SESSION_RE.fullmatch(ln.strip())
             and not _GROUP_LINE_RE.fullmatch(ln.strip())
+            and not _STOPPED_RE.fullmatch(ln.strip())
             and not ln.startswith("notice: ")  # minimal's own notices: not why the run failed
         ]
         text = "\n".join(lines).strip()
         if self.timed_out:
             return ("timed out" + (f": {text}" if text else "")).strip()
+        if not text and self.stop_code:
+            return f"stopped ({self.stop_code})"
         return text or describe_exit(self.exit_code)
 
 

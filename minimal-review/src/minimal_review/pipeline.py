@@ -31,6 +31,7 @@ class Config:
     merger_model: str | None = None  # resumes the planner's session on this model
     worker_model: str | None = None  # the review-node units
     group_id: str | None = None  # every run joins this session group
+    budget_reached: bool = False  # a run met the group's budget: start nothing more
     unit_timeout: float | None = None
     retry_delay: float = 60.0
     log: Callable[[str], None] = lambda msg: print(msg, file=sys.stderr, flush=True)
@@ -245,8 +246,8 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
     def submit(unit: Unit, delay: float = 0.0, attempts: list[dict[str, Any]] | None = None) -> None:
         tasks.add(asyncio.create_task(run_one(unit, delay, attempts or [])))
 
-    def give_up(unit: Unit, run: NodeRun, attempts: list[dict[str, Any]], reason: str) -> None:
-        outcomes.append(Outcome(unit, None, run.exit_code, reason, run.session_id, attempts))
+    def give_up(unit: Unit, run: NodeRun | None, attempts: list[dict[str, Any]], reason: str) -> None:
+        outcomes.append(Outcome(unit, None, run.exit_code if run else None, reason, run.session_id if run else None, attempts))
         cfg.log(f"{unit.id}: NOT REVIEWED -- {reason}")
 
     async def run_one(unit: Unit, delay: float, attempts: list[dict[str, Any]]) -> None:
@@ -254,6 +255,9 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
         if delay:
             await asyncio.sleep(delay)
         async with sem:
+            if cfg.budget_reached:  # every later run would only be stopped too
+                give_up(unit, None, attempts, f"not started: the review's budget was reached ({node.GROUP_BUDGET})")
+                return
             cfg.log(f"{unit.id}: start ({len(unit.paths)} paths)")
             unit_started = time.monotonic()
             run = await node.run_node(
@@ -296,6 +300,9 @@ async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
             give_up(unit, run, attempts, run.reason)
         elif code == node.STOPPED:
             # A spend limit or a looping response: a relaunch meets it again.
+            if run.stop_code == node.GROUP_BUDGET and not cfg.budget_reached:
+                cfg.budget_reached = True
+                cfg.warn("the review's budget (--max-usd) was reached: the remaining units will not start")
             give_up(unit, run, attempts, f"stopped by a plugin: {run.reason}")
         elif code in (node.TURN_CEILING, node.NO_RESULT, None):
             # Too big for one reviewer: split in two, launch each half once.
@@ -393,6 +400,10 @@ def mechanical_merge(outcomes: list[Outcome], note: str) -> Merged:
 
 
 async def merge(cfg: Config, the_plan: Plan, outcomes: list[Outcome]) -> Merged:
+    if cfg.budget_reached:  # the merger is a group member too: it would be stopped at once
+        return mechanical_merge(
+            outcomes, "The review's budget was reached, so the findings were not merged: they are listed as the units reported them."
+        )
     if not any((o.result or {}).get("findings") for o in outcomes):
         return mechanical_merge(outcomes, "")
     if not the_plan.session_id:

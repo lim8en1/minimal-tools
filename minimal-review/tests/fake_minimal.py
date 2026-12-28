@@ -42,6 +42,17 @@ if argv[:1] == ["group"]:
         print(json.dumps({"id": argv[2], "name": argv[3] + "-7k2q", "project": os.getcwd()}))  # collision suffix
     sys.exit(0)
 
+# `minimal plugin call cost-tracker totals {"group": ID}`: the group's spend.
+if argv[:3] == ["plugin", "call", "cost-tracker"]:
+    log_call({"agent": "plugin", "args": argv[1:]})
+    if os.environ.get("FAKE_COST_FAIL"):
+        print("cost-tracker: unavailable", file=sys.stderr)
+        sys.exit(70)
+    gid = json.loads(argv[4])["group"]
+    print(json.dumps({"group_id": gid, "session_id": "", "total_cost": 0.4237, "total_cost_known": True, "currency": "USD",
+                      "members": [{"session_id": "S-plan", "total_cost": 0.2, "total_cost_known": True}]}))
+    sys.exit(0)
+
 agent = flag("--agent")
 resume = flag("--resume")
 model = flag("--model")
@@ -98,6 +109,11 @@ if agent == "review-node":
             if not marker.exists():
                 marker.touch()
                 fail(code, reason, sid)
+    if "budget" in key:  # the group's budget is spent
+        print(f"[session {sid}]", file=sys.stderr)
+        print("[stopped cost-tracker.group_budget]", file=sys.stderr)
+        print("group budget reached: $5.00 of $5.00 spent by group 'minimal-review-2026-12-28'", file=sys.stderr)
+        sys.exit(8)
     if "broken" in key:
         fail(3, "error: provider returned 500", sid)
     not_covered = ["partial-rest"] if "partial" in key else []

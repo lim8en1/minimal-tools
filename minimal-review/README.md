@@ -64,6 +64,15 @@ one is refused. A group error at run time is a warning: the review runs
 ungrouped. `--no-group` turns grouping off; `--retention CLASS` sets the
 group's class.
 
+`--max-usd X` is the group's budget (`cost-tracker.group_max_usd`, inherited
+by every member). A run that meets it is stopped (`[stopped
+cost-tracker.group_budget]`); after that no further unit starts and the merge
+is skipped -- the units not started are listed as not reviewed, and the run is
+partial. Parallel units can overshoot the cap by the requests they already
+have in flight. The review's cost (`cost-tracker totals` for the group) goes
+in the report header, the JSON (`cost`, with each member's share) and the
+summary line; `>= $X` means some turn could not be priced.
+
 ## Install
 
 ```sh
@@ -107,6 +116,7 @@ minimal-review --plan-only main..HEAD            # print the plan JSON, run noth
 | `--retry-delay S` | 60 | wait before relaunching after a provider/server error |
 | `--no-group` | | do not group the review's sessions |
 | `--retention CLASS` | `runs` | retention class of the session group |
+| `--max-usd USD` | none | the whole review's budget (needs the group) |
 | `--minimal-bin CMD` | `$MINIMAL_BIN` or `minimal` | shell-split, e.g. `"python3 fake.py"` |
 | `--plan-only` | | print the plan as JSON; run no reviewers |
 | `--full-report` | | put minor details, reporting units and per-unit checks in the markdown |

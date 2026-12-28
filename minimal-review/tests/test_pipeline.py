@@ -38,7 +38,8 @@ def env(tmp_path, monkeypatch):
         log = state / "calls.jsonl"
         all_calls = [json.loads(ln) for ln in log.read_text().splitlines()] if log.exists() else []
         run.group_calls = [c["args"] for c in all_calls if c["agent"] == "group"]
-        calls = [c for c in all_calls if c["agent"] != "group"]
+        run.plugin_calls = [c["args"] for c in all_calls if c["agent"] == "plugin"]
+        calls = [c for c in all_calls if c["agent"] not in ("group", "plugin")]
         data = json.loads(out.with_suffix(".json").read_text()) if out.with_suffix(".json").exists() else None
         return code, calls, data, out
 
@@ -501,3 +502,39 @@ def test_plan_only_finishes_its_group(env):
     env([unit("a", "a.c")], "--plan-only")
     assert [c[0] for c in env.group_calls] == ["create", "finish"]
     assert env.group_calls[-1][3] == "ok"
+
+
+
+def test_group_budget_and_cost(env, capsys):
+    code, calls, data, out = env([unit("a", "a.c"), unit("b", "budget.c"), unit("c", "c.c"), unit("d", "d.c")],
+                                 "--max-usd", "5", "-j", "1")
+    create = env.group_calls[0]
+    assert create[-2:] == ["--plugin-option", "cost-tracker.group_max_usd=5"]
+    reviewed = [c["input"]["paths"] for c in calls if c["agent"] == "review-node"]
+    assert reviewed == [["a.c"], ["budget.c"]]  # nothing starts after the budget stop
+    assert not any(c["agent"] == "review-merger" for c in calls)  # nor the merge
+    u = by_id(data)
+    assert u["u02-b"]["reason"].startswith("stopped by a plugin: group budget reached")
+    assert u["u03-c"]["reason"] == "not started: the review's budget was reached (cost-tracker.group_budget)"
+    assert code == 3 and "budget was reached" in data["note"]
+    assert data["cost"]["total_usd"] == 0.4237 and env.plugin_calls == [["call", "cost-tracker", "totals", '{"group": "01GROUPULID"}']]
+    assert "· $0.42" in out.read_text().splitlines()[3]
+    assert "budget (--max-usd) was reached" in capsys.readouterr().err
+
+
+def test_cost_failure_is_only_a_warning(env, monkeypatch):
+    monkeypatch.setenv("FAKE_COST_FAIL", "1")
+    code, _, data, _ = env([unit("a", "a.c")])
+    assert code == 0 and data["cost"] is None
+
+
+def test_max_usd_needs_the_group(env):
+    with pytest.raises(SystemExit) as e:
+        env([unit("a", "a.c")], "--max-usd", "5", "--no-group")
+    assert e.value.code == 2
+
+
+def test_stop_code_line_stays_out_of_reasons():
+    from minimal_review.node import NodeRun
+    run = NodeRun(8, None, "[session S]\n[stopped repetition-guard.repeated_response]\n", "S")
+    assert run.stop_code == "repetition-guard.repeated_response" and run.reason == "stopped (repetition-guard.repeated_response)"
