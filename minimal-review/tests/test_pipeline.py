@@ -596,3 +596,48 @@ def test_unreadable_shipped_preset_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(presets, "shipped_text", broken)
     errors, warnings = presets.check()
     assert any("packaged with minimal-review cannot be read" in e for e in errors) and not warnings
+
+
+
+def _interrupt(tmp_path, sig, units, env_extra=None, wait_for=None):
+    """Run the CLI as a process, signal it once `wait_for` shows in the call log, and return (code, calls, report)."""
+    import os, signal as sg, time
+    state, repo = tmp_path / "state", tmp_path / "repo"
+    state.mkdir(); repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    for u in units:
+        for path in u["paths"]:
+            (repo / path).write_text(path)
+    (state / "plan.json").write_text(json.dumps(
+        {"report_name": "t", "range": "", "purpose": "", "units": units, "left_out": []}))
+    out = tmp_path / "r.md"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "minimal_review", "-q", "--no-preset-check", "--minimal-bin", f"{sys.executable} {FAKE}",
+         "-C", str(repo), "-o", str(out)],
+        env={**os.environ, "FAKE_DIR": str(state), **(env_extra or {})},
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    log = state / "calls.jsonl"
+    deadline = time.time() + 20
+    while time.time() < deadline and not (log.exists() and wait_for in log.read_text()):
+        time.sleep(0.1)
+    time.sleep(0.5)
+    proc.send_signal(sg.SIGINT if sig == "INT" else sg.SIGTERM)
+    proc.communicate(timeout=60)
+    calls = [json.loads(ln) for ln in log.read_text().splitlines()]
+    return proc.returncode, calls, out
+
+
+@pytest.mark.parametrize("sig", ["INT", "TERM"])
+def test_interrupt_writes_a_partial_report_and_finishes_the_group(tmp_path, sig):
+    code, calls, out = _interrupt(tmp_path, sig, [unit("a", "a.c"), unit("s", "slow.c")], wait_for="slow.c")
+    finish = [c["args"] for c in calls if c["agent"] == "group" and c["args"][0] == "finish"]
+    assert code == 130
+    assert finish == [["finish", "01GROUPULID", "--status", "partial", "--output", str(out.resolve())]]
+    assert "Interrupted: 1 of 2 planned units were reviewed" in out.read_text()
+
+
+def test_interrupt_while_planning_fails_the_group(tmp_path):
+    code, calls, out = _interrupt(tmp_path, "TERM", [unit("a", "a.c")], {"FAKE_PLAN_SLOW": "1"}, wait_for="review-planner")
+    finish = [c["args"] for c in calls if c["agent"] == "group" and c["args"][0] == "finish"]
+    assert code == 130 and finish == [["finish", "01GROUPULID", "--status", "failed"]] and not out.exists()

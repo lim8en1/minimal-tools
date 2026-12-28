@@ -133,7 +133,10 @@ Exit codes: 0 reviewed · 1 failed (planning, presets missing, nothing reviewed)
 3 partial (units not reviewed, paths no unit reached, or the merge fell back
 or stopped on its last round) · 130 interrupted. If the report cannot be written, the review is
 printed to stdout as JSON (exit 1).
-Interrupting cancels the running nodes' turns (SIGINT through the protocol).
+Ctrl-C or SIGTERM cancels the running nodes' turns (SIGINT through the
+protocol); after planning, it writes a partial report of the units that
+finished (no further model call), and closes the group as `partial` with that
+report, or `failed` when nothing was reviewed. It exits 130.
 
 ## Develop
 

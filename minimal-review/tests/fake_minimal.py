@@ -73,6 +73,8 @@ def fail(code, reason, session="S-x"):
 
 if agent == "review-planner":
     plan_file = state / "plan.json"
+    if os.environ.get("FAKE_PLAN_SLOW"):
+        time.sleep(30)
     if os.environ.get("FAKE_PLAN_FAIL"):
         fail(7, "range does not resolve", "S-plan")
     out(json.loads(plan_file.read_text()), "S-plan")

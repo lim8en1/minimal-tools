@@ -12,9 +12,11 @@ import json
 import math
 import os
 import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import __version__, groups, pipeline, presets, report
 
@@ -104,7 +106,7 @@ def _repo_root(workdir: str) -> str:
 
 
 async def _run(
-    args: argparse.Namespace, cfg: pipeline.Config, request: str, group: groups.Group | None, written: list[Path]
+    args: argparse.Namespace, cfg: pipeline.Config, request: str, group: groups.Group | None, state: dict[str, Any]
 ) -> int:
     the_plan = await pipeline.plan(cfg, request)
     if args.plan_only:
@@ -114,8 +116,20 @@ async def _run(
         cfg.log("plan: no units -- nothing to review")
     # The code state the reviewers are given, taken before the first one starts.
     snapshot = report.git_snapshot(cfg.workdir, the_plan.range)
-    outcomes = await pipeline.review(cfg, the_plan)
-    merged = await pipeline.merge(cfg, the_plan, outcomes)
+    outcomes: list[pipeline.Outcome] = []
+    interrupted = False
+    try:
+        await pipeline.review(cfg, the_plan, outcomes)
+        merged = await pipeline.merge(cfg, the_plan, outcomes)
+    except asyncio.CancelledError:
+        # Ctrl-C or SIGTERM after planning: keep what finished, without another model call.
+        interrupted = True
+        done = sum(o.reviewed for o in outcomes)
+        cfg.warn(f"interrupted: writing a partial report ({done} of {len(the_plan.units)} planned units reviewed)")
+        merged = pipeline.mechanical_merge(
+            outcomes, f"Interrupted: {done} of {len(the_plan.units)} planned units were reviewed; "
+            "findings are listed as the units reported them."
+        )
 
     date = report.today()
     # One directory per day, so many reviews over many days stay findable.
@@ -142,7 +156,8 @@ async def _run(
         )
         target = json_path
         json_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        written.append(md_path)
+        state["report"] = md_path
+        state["reviewed"] = sum(o.reviewed for o in outcomes)
     except OSError as e:
         # Do not lose a finished review to a bad path: the JSON goes to stdout.
         print(f"minimal-review: cannot write {target}: {e}; the review follows as JSON", file=sys.stderr)
@@ -151,6 +166,9 @@ async def _run(
 
     # The reply: where the review is, and what blocks.
     print(md_path)
+    if interrupted:
+        print(f"  interrupted: {state['reviewed']} of {len(the_plan.units)} planned units reviewed")
+        return EXIT_INTERRUPTED
     top = [f for f in merged.findings if f.get("severity") in ("blocking", "major")]
     for f in top:
         line = f.get("line") or 0
@@ -250,10 +268,15 @@ def main(argv: list[str] | None = None) -> int:
               "not starting the review", file=sys.stderr)
         return EXIT_FAILED
     cfg.group_id = group.id if group else None
-    written: list[Path] = []
+    state: dict[str, Any] = {"report": None, "reviewed": 0}
     code = EXIT_FAILED
+    # SIGTERM stops the review the way Ctrl-C does -- children cancelled, a partial
+    # report, the group closed -- and Ctrl-C works even where the caller started
+    # us with SIGINT ignored (a background job of a non-interactive shell).
+    previous_int = signal.signal(signal.SIGINT, signal.default_int_handler)
+    previous_term = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     try:
-        code = asyncio.run(_run(args, cfg, request, group, written))
+        code = asyncio.run(_run(args, cfg, request, group, state))
     except pipeline.PipelineError as e:
         print(f"minimal-review: {e}", file=sys.stderr)
         code = EXIT_FAILED
@@ -261,11 +284,21 @@ def main(argv: list[str] | None = None) -> int:
         print("minimal-review: interrupted", file=sys.stderr)
         code = EXIT_INTERRUPTED
     finally:
-        # Every way out closes the group, so the server never waits on it.
-        if group:
-            status = {EXIT_OK: "ok", EXIT_PARTIAL: "partial"}.get(code, "failed")
-            output = str(written[0].resolve()) if written else None
-            groups.finish(cfg.minimal_cmd, cfg.workdir, group, status, output, log, cfg.warn)
+        # Every way out closes the group, so the server never waits on it; a
+        # second Ctrl-C or SIGTERM must not cut that short.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            if group:
+                if code == EXIT_INTERRUPTED:
+                    status = "partial" if state["report"] and state["reviewed"] else "failed"
+                else:
+                    status = {EXIT_OK: "ok", EXIT_PARTIAL: "partial"}.get(code, "failed")
+                output = str(state["report"].resolve()) if state["report"] else None
+                groups.finish(cfg.minimal_cmd, cfg.workdir, group, status, output, log, cfg.warn)
+        finally:
+            signal.signal(signal.SIGINT, previous_int)
+            signal.signal(signal.SIGTERM, previous_term)
     return code
 
 

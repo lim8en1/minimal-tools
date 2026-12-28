@@ -47,7 +47,8 @@ def _call(minimal_cmd: list[str], args: list[str], cwd: str) -> dict:
     """Run `minimal group ...`; return its --json output."""
     try:
         proc = subprocess.run(
-            [*minimal_cmd, "group", *args], cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S
+            [*minimal_cmd, "group", *args], cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S,
+            start_new_session=True,  # out of the terminal's process group: Ctrl-C does not reach it
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise RuntimeError(str(e)) from e
@@ -114,6 +115,7 @@ def cost(
         proc = subprocess.run(
             [*minimal_cmd, "plugin", "call", "cost-tracker", "totals", json.dumps({"group": group.id})],
             cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S,
+            start_new_session=True,  # out of the terminal's process group: Ctrl-C does not reach it,
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")

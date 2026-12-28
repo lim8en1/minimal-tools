@@ -206,10 +206,11 @@ def split_unit(unit: Unit, workdir: str) -> list[Unit] | None:
     ]
 
 
-async def review(cfg: Config, the_plan: Plan) -> list[Outcome]:
+async def review(cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = None) -> list[Outcome]:
+    """Run every unit; outcomes collect in `outcomes`, so an interrupted caller keeps what finished."""
     rng = the_plan.range
     sem = asyncio.Semaphore(cfg.concurrency)
-    outcomes: list[Outcome] = []
+    outcomes = [] if outcomes is None else outcomes
     tasks: set[asyncio.Task[None]] = set()
     finished = 0
 
