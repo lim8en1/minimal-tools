@@ -102,8 +102,6 @@ async def _run(
     args: argparse.Namespace, cfg: pipeline.Config, request: str, group: groups.Group | None, written: list[Path]
 ) -> int:
     the_plan = await pipeline.plan(cfg, request)
-    if group:
-        groups.rename(cfg.minimal_cmd, cfg.workdir, group, the_plan.report_name, cfg.log)
     if args.plan_only:
         print(json.dumps({k: v for k, v in the_plan.__dict__.items() if k != "scope"}, indent=2))
         return EXIT_OK
@@ -125,7 +123,7 @@ async def _run(
     json_path = md_path.with_suffix(".json") if md_path.suffix == ".md" else md_path.with_name(md_path.name + ".json")
     data = report.to_json(request, the_plan, outcomes, merged, date, snapshot)
     if group:
-        data["group"] = {"id": group.id, "name": group.name}
+        data["group"] = {"id": group.id, "name": group.name, "title": group.title}
     target = md_path
     try:
         md_path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,7 +217,14 @@ def main(argv: list[str] | None = None) -> int:
         log=log,
     )
     request = " ".join(args.request).strip() or DEFAULT_REQUEST
-    group = None if args.no_group else groups.create(cfg.minimal_cmd, cfg.workdir, args.retention, log)
+    try:
+        group = None if args.no_group else groups.create(
+            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log
+        )
+    except groups.Unsupported as e:
+        print(f"minimal-review: this minimal has no session groups ({e}); update minimal, "
+              "or pass --no-group", file=sys.stderr)
+        return EXIT_FAILED
     cfg.group_id = group.id if group else None
     written: list[Path] = []
     code = EXIT_FAILED

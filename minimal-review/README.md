@@ -54,15 +54,15 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
 
 ### Session groups
 
-On a minimal with session groups, a review's sessions -- the planner, every
-node, the merge -- form one group, shown as one row in the session picker:
-`minimal group create --tool minimal-review --retention runs` before
-planning, `--group <id>` on every run, `minimal group rename` to the plan's
-`report_name` once it is known, and `minimal group finish --status
-ok|partial|failed --output <report.md>` on every way out, an interrupt
-included. Grouping is best effort: a minimal without groups runs the review
-ungrouped, and a group error is a warning, never a failed review.
-`--no-group` turns it off; `--retention CLASS` sets the group's class.
+A review's sessions -- the planner, every node, the merge -- form one minimal
+session group, shown as one row in the session picker under the review's
+request: `minimal group create --tool minimal-review --title "<request>"
+--retention runs` before planning, `--group <id>` on every run, and `minimal
+group finish --status ok|partial|failed --output <report.md>` on every way
+out, an interrupt included. It needs a minimal with session groups; an older
+one is refused. A group error at run time is a warning: the review runs
+ungrouped. `--no-group` turns grouping off; `--retention CLASS` sets the
+group's class.
 
 ## Install
 

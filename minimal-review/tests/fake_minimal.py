@@ -36,7 +36,8 @@ if argv[:1] == ["group"]:
         sys.exit(70)
     sub = argv[1]
     if sub == "create":
-        print(json.dumps({"id": "01GROUPULID", "name": "minimal-review-2026-12-27", "project": os.getcwd()}))
+        print(json.dumps({"id": "01GROUPULID", "name": "minimal-review-2026-12-27",
+                          "title": flag("--title"), "project": os.getcwd()}))
     elif sub == "rename":
         print(json.dumps({"id": argv[2], "name": argv[3] + "-7k2q", "project": os.getcwd()}))  # collision suffix
     sys.exit(0)
