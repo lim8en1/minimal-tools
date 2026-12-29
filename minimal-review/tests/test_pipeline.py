@@ -417,7 +417,7 @@ def test_prose_in_not_covered_gets_no_follow_up(env):
     assert u["u01-p"]["result"]["not_covered"] == [] and len(u["u01-p"]["result"]["not_covered_invalid"]) == 1
     coverage = out.read_text().split("## Coverage", 1)[1]
     assert "`foo.c" not in coverage  # not listed as a path ...
-    assert "**Reviewer notes:**\n\n- u01-p -- foo.c (path does not exist in working tree; likely refers to bar.c)" in coverage
+    assert "**Limits** (what the reviewers could not check):\n\n- u01-p -- foo.c (path does not exist in working tree; likely refers to bar.c)" in coverage
 
 
 def test_plan_at_the_cap_warns(env, capsys):
@@ -650,3 +650,11 @@ def test_a_sentence_is_not_a_path(tmp_path):
     sentence = "The external skill documents the prompts defer to live outside the repository " * 8
     assert not path_exists(str(tmp_path), sentence)  # longer than a file name may be: no OSError
     assert not path_exists(str(tmp_path), "a\x00b")  # a NUL byte: no ValueError
+
+
+
+def test_review_node_limits_are_reported(env):
+    _, _, data, out = env([unit("a", "limited.c"), unit("b", "b.c")])
+    coverage = out.read_text().split("## Coverage", 1)[1]
+    assert "- u01-a -- docs/spec.md is outside the repository: checked for internal consistency only" in coverage
+    assert "u02-b --" not in coverage  # an empty `limits` adds nothing

@@ -119,7 +119,9 @@ if agent == "review-node":
     ]
     if "clean" in key:
         findings = []
-    result = {"scope": " ".join(paths), "checked": [f"read {p}" for p in paths], "not_covered": not_covered, "findings": findings}
+    limits = ["docs/spec.md is outside the repository: checked for internal consistency only"] if "limited" in key else []
+    result = {"scope": " ".join(paths), "checked": [f"read {p}" for p in paths], "not_covered": not_covered,
+              "limits": limits, "findings": findings}
     out(result, sid, 2 if "ceiling" in key else 0)
 
 if agent == "review-merger":

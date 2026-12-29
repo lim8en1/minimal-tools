@@ -207,12 +207,13 @@ def render_markdown(
                 paths = ", ".join(_code(p) for p in e.get("paths") or [])
                 w(f"- {paths} -- {_one_line(e.get('why', ''))}" if paths else f"- {_one_line(e.get('why', ''))}")
             w("")
-        # Reviewers sometimes write what they could not check where a path belongs
-        # (`not_covered`); it is no path, but it is a limit of the review.
+        # What reviewers could not check: review-node's `limits`, plus prose a
+        # reviewer wrote where a path belongs (`not_covered`), which says the same.
         notes = [(o.unit.id, n) for o in sorted(reviewed, key=pipeline.unit_order)
-                 for n in (o.result or {}).get("not_covered_invalid") or []]
+                 for n in [*((o.result or {}).get("limits") or []), *((o.result or {}).get("not_covered_invalid") or [])]
+                 if isinstance(n, str) and n.strip()]
         if notes:
-            w("**Reviewer notes:**\n")
+            w("**Limits** (what the reviewers could not check):\n")
             out.extend(f"- {uid} -- {_one_line(n)}" for uid, n in notes)
             w("")
 

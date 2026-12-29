@@ -40,8 +40,9 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    rev-parse` resolved it when the review started, or the commit checked out
    and whether the tree had uncommitted changes), a short verdict, the findings by severity (minor ones as one line
    each), and coverage per file -- full, partial (a directory: the files
-   not reached), or not reviewed (why) -- plus reviewer notes: what a reviewer
-   wrote in `not_covered` that is not a path, usually what it could not check.
+   not reached), or not reviewed (why) -- plus **Limits**: what the reviewers
+   could not check (review-node's `limits`, and any prose a reviewer wrote in
+   `not_covered`, where only paths belong).
    `--full-report` adds minor findings'
    detail, the reporting units, and what each unit checked. A `.json` beside
    it always has all of that, with the plan, each unit's brief, attempts, session ids and raw
