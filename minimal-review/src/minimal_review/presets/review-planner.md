@@ -1,7 +1,7 @@
 ---
 name: review-planner
 description: Plans a code review -- request in, review-node units out. Run by minimal-review, which later resumes the session as review-merger.
-# Run by name (`minimal --agent review-planner -p -`), never picked interactively.
+# Run by name (`minimal run - --agent review-planner`), never picked interactively.
 mode: subagent
 steps: 25
 # The model works freely; the turn ends only through a valid submit_result,

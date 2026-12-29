@@ -1,4 +1,4 @@
-"""A stand-in for `minimal --agent X -p - --output-format result`.
+"""A stand-in for `minimal run - --agent X --output-format result`.
 
 Behaviour is chosen by the unit's paths (review-node) so a test can script
 every exit code the pipeline handles. Every call is logged to
@@ -50,6 +50,11 @@ if argv[:3] == ["plugin", "call", "cost-tracker"]:
     print(json.dumps({"group_id": gid, "session_id": "", "total_cost": 0.4237, "total_cost_known": True, "currency": "USD",
                       "members": [{"session_id": "S-plan", "total_cost": 0.2, "total_cost_known": True}]}))
     sys.exit(0)
+
+# Only `minimal run` runs a node now: `-p` is gone (exit 64, as minimal itself says).
+if argv[:1] != ["run"]:
+    print(f"unexpected argument: {argv[0] if argv else ''}", file=sys.stderr)
+    sys.exit(64)
 
 agent = flag("--agent")
 resume = flag("--resume")

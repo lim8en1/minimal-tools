@@ -2,7 +2,7 @@
 name: review-merger
 description: Merges review-node results into one ranked list of findings. Run by minimal-review on the review-planner session it resumes.
 # Run by name on a resumed planner session
-# (`minimal --resume ID --agent review-merger -p -`), never picked interactively.
+# (`minimal run - --resume ID --agent review-merger`), never picked interactively.
 mode: subagent
 steps: 30
 # The model works freely; the turn ends only through a valid submit_result,

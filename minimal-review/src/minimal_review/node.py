@@ -1,6 +1,7 @@
 """Run one minimal node preset headlessly: JSON in, schema-checked JSON out.
 
-Wraps `minimal --agent PRESET -p - --output-format result`. The exit codes are
+Wraps `minimal run - --agent PRESET --output-format result` (`run --resume ID`
+for a follow-up turn on a stored session). The exit codes are
 the ones the `minimal-headless-node` skill documents:
 
   0 result · 2 turn ceiling (with JSON: submitted on the last round) ·
@@ -137,10 +138,11 @@ async def run_node(
     retention: str | None = None,
 ) -> NodeRun:
     """Run `preset` on `payload` in `cwd`; resume session `resume` if given."""
-    argv = [*minimal_cmd]
+    # `run -`: the prompt comes on stdin; every flag below is one `run` takes.
+    argv = [*minimal_cmd, "run", "-"]
     if resume:
         argv += ["--resume", resume]
-    argv += ["--agent", preset, "-p", "-", "--output-format", "result"]
+    argv += ["--agent", preset, "--output-format", "result"]
     if model:
         argv += ["--model", model]
     if group:

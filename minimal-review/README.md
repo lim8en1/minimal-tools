@@ -15,7 +15,7 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
    disk is dropped before anything runs (a unit left with none is not run, and
    is listed as left out); a plan using all `-n` units while leaving things
    out gets a warning to raise `-n` or narrow the request.
-2. **Review** -- one `minimal --agent review-node` process per unit, at most
+2. **Review** -- one `minimal run --agent review-node` process per unit, at most
    `--concurrency` at once. Outcomes follow `review-lead`'s rules:
    - JSON on stdout is the result whatever the exit code; paths it lists as
      `not_covered` get one follow-up unit (whose own leftovers stay uncovered),
@@ -28,7 +28,7 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
      once at once; exit 7/65, exit 8 (a plugin stopped it: a spend limit or a
      looping response, which a relaunch would meet again), or a
      `--minimal-bin` that cannot start (127): not reviewed, with the reason.
-3. **Merge** -- `minimal --resume S --agent review-merger`: the planner's own
+3. **Merge** -- `minimal run --resume S --agent review-merger`: the planner's own
    session, so the merger has the plan in context, with its own preset and
    output schema. It dedupes, merges findings sharing a cause, re-reads the
    lines behind blocking findings and unverified major ones, and drops what
