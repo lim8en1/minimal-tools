@@ -658,3 +658,10 @@ def test_review_node_limits_are_reported(env):
     coverage = out.read_text().split("## Coverage", 1)[1]
     assert "- u01-a -- docs/spec.md is outside the repository: checked for internal consistency only" in coverage
     assert "u02-b --" not in coverage  # an empty `limits` adds nothing
+
+
+def test_attached_session_line():
+    from minimal_review.node import NodeRun, _SESSION_RE
+    assert _SESSION_RE.search("[session 01ABC, attached]").group(1) == "01ABC"
+    run = NodeRun(7, None, "[session 01ABC, attached]\nno usable input\n", "01ABC")
+    assert run.reason == "no usable input"  # the status line stays out of the reason

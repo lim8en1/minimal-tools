@@ -29,7 +29,9 @@ REJECTED = 65
 NO_SERVER = 69
 CANNOT_RUN = 127  # ours, not minimal's: the command could not be started
 
-_SESSION_RE = re.compile(r"\[session ([^\]\s]+)\]")
+# `[session <id>]`, or `[session <id>, attached]` when a resume joined a session
+# another client has open (it queues its turn there).
+_SESSION_RE = re.compile(r"\[session ([^\]\s,]+)(?:, attached)?\]")
 _GROUP_LINE_RE = re.compile(r"\[group [^\]]*\]")  # printed when a run creates or joins a group
 # Printed when a plugin stopped the run (exit 8): `[stopped <plugin>.<code>]`, a documented contract.
 _STOPPED_RE = re.compile(r"\[stopped ([^\]\s]+)\]")
