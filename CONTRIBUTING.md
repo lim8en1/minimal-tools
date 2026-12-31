@@ -42,6 +42,19 @@ talks to minimal also changes the fake. Behaviour that only a live run shows
 (a new minimal contract, a prompt change) is worth one live run noted in the
 pull request.
 
+## Versioning
+
+One version for the whole repository, its major and minor taken from
+minimal: minimal-tools 1.2.x works with minimal 1.2.x. `main` follows
+minimal's `main`, so it may need a minimal newer than the last release.
+
+- When minimal releases X.Y, the commit that works with it is released as
+  X.Y.0: every tool's version set to X.Y.0, a signed-off commit, a `vX.Y.0`
+  tag and a GitHub release.
+- Fixes and features in between are patch releases (X.Y.1, ...), as long as
+  they still work with minimal X.Y.
+- The READMEs' install lines name the current release's tag.
+
 ## Style
 
 - Match the surrounding code: its naming, comment density and idioms.

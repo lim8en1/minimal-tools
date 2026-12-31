@@ -11,21 +11,22 @@ is its own Python project with its own README, installable on its own with
 
 ## Requirements
 
-- [minimal](https://github.com/lim8en1/minimal), built and installed from its
-  current `main`. The tools follow minimal's main and do not support older
-  versions.
+- [minimal](https://github.com/lim8en1/minimal) with the same major and minor
+  version: minimal-tools 1.2.x works with minimal 1.2.x. The tools' `main`
+  follows minimal's `main`; older minimal versions are not supported.
 - Python 3.10 or newer, and uv.
 
 ## Install
 
-From GitHub, one tool at a time:
+From GitHub, one tool at a time -- the release matching your minimal:
 
 ```sh
-uv tool install "git+https://github.com/lim8en1/minimal-tools#subdirectory=minimal-review"
+uv tool install "git+https://github.com/lim8en1/minimal-tools@v1.2.0#subdirectory=minimal-review"
 ```
 
-or from a checkout: `uv tool install ./minimal-review`. Each tool's README
-covers its setup (`minimal-review --install-presets`, for example).
+Drop `@v1.2.0` for `main`, which needs minimal built from its `main`, or
+install from a checkout: `uv tool install ./minimal-review`. Each tool's
+README covers its setup (`minimal-review --install-presets`, for example).
 
 ## Develop
 

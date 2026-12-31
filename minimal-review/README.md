@@ -82,11 +82,12 @@ tree had uncommitted changes) -- left out without git.
 
 ## Install
 
-Needs [minimal](https://github.com/lim8en1/minimal) built from its current
-`main` (`minimal run`, session groups), and Python 3.10+.
+Needs [minimal](https://github.com/lim8en1/minimal) with the same major and
+minor version (minimal-review 1.2.x: minimal 1.2.x; `main`: minimal's
+`main`), and Python 3.10+.
 
 ```sh
-uv tool install "git+https://github.com/lim8en1/minimal-tools#subdirectory=minimal-review"
+uv tool install "git+https://github.com/lim8en1/minimal-tools@v1.2.0#subdirectory=minimal-review"
 # or, from a checkout of minimal-tools: uv tool install ./minimal-review
 minimal-review --install-presets          # review-planner, review-merger -> ~/.config/minimal/agents/
 ```
