@@ -1,0 +1,42 @@
+name: Bug report
+description: A tool behaves wrongly, crashes, or writes a wrong report.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems go through private reporting instead -- see SECURITY.md.
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      placeholder: e.g. minimal-review
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The command line and request, and the kind of directory reviewed (git repository, plain directory).
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The tool's `--version` or commit, and the minimal commit you built.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: stderr, and the report's .json if one was written. Remove private code and keys.
+      render: text

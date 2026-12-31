@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/lim8en1/minimal-tools/security/advisories/new
+    about: Report privately, not as a public issue.
+  - name: A problem in minimal itself
+    url: https://github.com/lim8en1/minimal/issues
+    about: The server, its permissions or its bundled presets (review-node, ...) live in minimal's repository.

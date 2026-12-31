@@ -1,0 +1,8 @@
+minimal-tools
+Copyright 2026 Nikolai Skliarenko (aka lim8en1)
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+The tools here drive minimal (https://github.com/lim8en1/minimal), installed
+separately; nothing from it is bundled. Their tests use pytest, installed
+only for development.

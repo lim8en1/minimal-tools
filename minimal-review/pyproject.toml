@@ -4,7 +4,24 @@ dynamic = ["version"]
 description = "Multi-agent code review on minimal's headless node mode: plan, review units in parallel, merge."
 readme = "README.md"
 requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "Nikolai Skliarenko" }]
+keywords = ["code-review", "llm", "agents", "minimal"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/lim8en1/minimal-tools/tree/main/minimal-review"
+Repository = "https://github.com/lim8en1/minimal-tools"
+Issues = "https://github.com/lim8en1/minimal-tools/issues"
 
 [project.scripts]
 minimal-review = "minimal_review.cli:main"

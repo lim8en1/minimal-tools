@@ -1,0 +1,35 @@
+# Each tool's tests, on the oldest Python its pyproject allows and a current
+# one. The tests need no model and no minimal: a fake minimal stands in.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.tool }} (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [minimal-review]
+        python: ["3.10", "3.13"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.tool }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # --locked: the committed uv.lock must match pyproject.toml.
+      - run: uv run --locked --python ${{ matrix.python }} --group dev pytest -q

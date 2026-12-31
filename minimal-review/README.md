@@ -82,9 +82,12 @@ tree had uncommitted changes) -- left out without git.
 
 ## Install
 
+Needs [minimal](https://github.com/lim8en1/minimal) built from its current
+`main` (`minimal run`, session groups), and Python 3.10+.
+
 ```sh
-uv tool install ./minimal-review          # from the minimal-tools checkout
-# or: uv tool install "git+<repo-url>#subdirectory=minimal-review"
+uv tool install "git+https://github.com/lim8en1/minimal-tools#subdirectory=minimal-review"
+# or, from a checkout of minimal-tools: uv tool install ./minimal-review
 minimal-review --install-presets          # review-planner, review-merger -> ~/.config/minimal/agents/
 ```
 
@@ -146,3 +149,7 @@ report, or `failed` when nothing was reviewed. It exits 130.
 ```sh
 uv run --group dev pytest      # offline: tests/fake_minimal.py stands in for minimal
 ```
+
+## License
+
+Apache License 2.0 -- see the repository's [LICENSE](../LICENSE) and [NOTICE](../NOTICE).
