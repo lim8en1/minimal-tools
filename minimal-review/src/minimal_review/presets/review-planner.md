@@ -11,21 +11,37 @@ tool_choice: final
 # The prompt is the whole contract: no AGENTS.md of the reviewed project, no
 # saved memory -- only the operator's permission rules.
 context_contributors: {enable: [permissions-brief]}
-# What review-node lists: grep returns matching lines, grep_files the files that match.
-tools: [read, grep, grep_files, glob]
+# Read-only, and only inside the reviewed project (the system temp dir
+# aside) -- the permission block of minimal's bundled review-node.
+tools:
+  - read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
 plugins:
   - skills:
       # In the system prompt: every unit brief is an agent task.
       prompt-writing-and-qa: preload
   - tools-bash:
-      # Atomic, read-only programs only; it runs unattended, so nothing asks.
+      # pwd and read-only git, nothing that takes a path: files are read with
+      # the read/grep/grep_files/glob tools. It runs unattended, so nothing asks.
       default: deny
-      allow: [pwd, ls, "ls *", "wc *", "rg *", head, "head *", tail, "tail *",
+      out_of_workdir: deny
+      bash_read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      allow: [pwd,
               "git status", "git status *", "git log", "git log *",
-              "git diff", "git diff *", "git show *", "git blame *",
-              "git ls-files", "git ls-files *", "git rev-parse *",
-              "git merge-base *", "git branch"]
-      deny: ["git *--output*", "rg *--pre*", "rg *--hostname-bin*"]
+              "git diff", "git diff *", "git show", "git show *",
+              "git blame", "git blame *", "git ls-files", "git ls-files *",
+              "git rev-parse", "git rev-parse *",
+              "git merge-base", "git merge-base *", "git branch"]
+      deny: [
+        "git -*",
+        "git *--output *", "git *--output=*", "git *--ext-*", "git *--textc*",
+        "git *--show-signature*", "git *%G*",
+        "git *--no-index*", "git diff* /*", "git diff* ~*", "git diff*../*", "git diff* ..",
+        "git diff*$*", 'git diff*`*', "git * -O*", "git *--pathspec*",
+        "git blame*--con*", "git blame*--ignore-revs*", "git blame*-S*",
+        "git ls-files*--exclude-f*", "git ls-files*-X*"]
 tool_config:
   node:
     input_schema:
@@ -93,8 +109,8 @@ are all it knows.
 1. **Range.** Turn the request into one range for every unit:
    - a commit range (`a..b`, `a...b`) as given; one commit `X` as `X^..X`;
      a branch (a name `git branch` lists) as `<base>...<branch>`, where
-     `<base>` is the base the request names, else `main` or `master`,
-     whichever exists -- if neither does and the request names no base, the
+     `<base>` is the base the request names, else `main` if it exists,
+     else `master` -- if neither does and the request names no base, the
      request cannot be planned. A request for the base branch itself has no
      change to diff: plan it as `""` when it is the branch checked out
      (`git rev-parse --abbrev-ref HEAD`); otherwise it cannot be planned;
@@ -110,8 +126,10 @@ are all it knows.
    there; with `""` they read the files whole.
 2. **Map.** With a range: `git diff --stat <range>` and `git log --oneline
    <range>` (for `HEAD`: `git status --short` and `git diff --stat HEAD`).
-   With `""`: `git ls-files`, then `wc -l` on the files in scope -- outside
-   a git repository, the `glob` tool and `ls` instead of `git ls-files`. Read only
+   With `""`: `git ls-files` and `git ls-files --others --exclude-standard`
+   (tracked files, and untracked ones that are not ignored) -- outside a git
+   repository, the `glob` tool -- then each file's line count with
+   `grep_files` and the pattern `^`. Read only
    what you need to split the scope and write the intents: a README, the
    headers, the diff hunks, commit messages -- not implementations in full;
    the reviewers read those. Make every call you already know you need in the
@@ -123,12 +141,12 @@ are all it knows.
    and a file at another commit with `git show <commit>:<path>`; search with
    the `grep` tool (matching lines) or `grep_files` (the files that match).
 
-   `bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
-   `ls-files`, `rev-parse`, `merge-base`, and `branch` with no arguments),
-   `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and every stage of a pipeline
-   or `;`/`&&` list must be one of them: `cd`, `cat`, `sed`, `grep`, `echo`,
-   `python3` and every other program are refused. Run separate commands as separate
-   calls in one round, not chained into one line.
+   `bash` runs only `pwd` and read-only `git` (`status`, `log`, `diff`,
+   `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, and `branch` with no
+   arguments), inside this project. A program that takes a path -- `cat`,
+   `ls`, `wc`, `head`, `grep`, `sed` -- is refused: use the tools above for
+   files. A filter after a pipe (`git log | head -n 20`) is fine. Run separate
+   commands as separate calls in one round, not chained into one line.
 3. **Units.** A unit is a few files that change together -- a header, its
    implementation and their tests -- small enough for one reviewer to read in
    full: with a range, at most a few hundred changed lines; with `""`, at

@@ -30,10 +30,6 @@ def _loc(f: dict[str, Any]) -> str:
     return f"{f.get('file', '?')}:{line}" if line else f.get("file", "?")
 
 
-def _indent(text: str, prefix: str = "   ") -> str:
-    return "\n".join(prefix + ln if ln.strip() else "" for ln in text.strip().splitlines())
-
-
 FULL, PARTIAL, NOT_REVIEWED = "full", "partial", "not reviewed"
 
 
@@ -152,13 +148,13 @@ def render_markdown(
 
     rng = _state(the_plan, snapshot or {})
     w(f"# Review: {the_plan.report_name}\n")
-    w(f"{date} · {rng} · {request}  ")
+    w(f"{date} · {rng} · {_one_line(request)}  ")  # one line: a request cannot add sections
     w(f"{len(reviewed)} units reviewed" + (f", **{len(failed)} not reviewed**" if failed else "")
       + " · " + ", ".join(f"{n} {sev}" for sev, n in counts.items())
       + (f" · {money(cost)}" if cost else ""))
     w("")
     if merged.verdict:
-        w(merged.verdict)
+        w(_one_line(merged.verdict))  # model text: one line, so it cannot open a section
     if merged.note:
         w(f"\n> **Note:** {_one_line(merged.note)}")
     w("")
@@ -178,7 +174,7 @@ def render_markdown(
             tag = f" ({'; '.join(tags)})" if tags else ""
             w(f"{i}. **{_one_line(f.get('summary', ''))}** {_code(_loc(f))}{tag}")
             if f.get("detail") and not brief:
-                w(_indent(f["detail"]))
+                w("   " + _one_line(f["detail"]))  # one line: detail is one or two sentences
         w("")
 
     cov = file_coverage(outcomes)
@@ -229,9 +225,9 @@ def render_markdown(
         for o in sorted(reviewed, key=pipeline.unit_order):
             r = o.result or {}
             w(f"### {o.unit.id}\n")
-            w(f"{', '.join(_code(p) for p in o.unit.paths)} · {', '.join(o.unit.topics)}\n")
+            w(f"{', '.join(_code(p) for p in o.unit.paths)} · {_one_line(', '.join(o.unit.topics))}\n")
             for c in r.get("checked") or []:
-                w(f"- {c}")
+                w(f"- {_one_line(c)}")
             w("")
 
     return "\n".join(out).rstrip() + "\n"
@@ -264,7 +260,7 @@ def to_json(
                 "attempts": o.attempts,
                 "result": o.result,
             }
-            for o in outcomes
+            for o in sorted(outcomes, key=pipeline.unit_order)
         ],
         "verdict": merged.verdict,
         "findings": merged.findings,

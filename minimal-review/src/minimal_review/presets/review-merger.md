@@ -12,17 +12,33 @@ tool_choice: final
 # The prompt is the whole contract: no AGENTS.md of the reviewed project, no
 # saved memory -- only the operator's permission rules.
 context_contributors: {enable: [permissions-brief]}
-# What review-node lists: grep returns matching lines, grep_files the files that match.
-tools: [read, grep, grep_files, glob]
+# Read-only, and only inside the reviewed project (the system temp dir
+# aside) -- the permission block of minimal's bundled review-node.
+tools:
+  - read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  - glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
 plugins:
   - tools-bash:
-      # Atomic, read-only programs only; it runs unattended, so nothing asks.
+      # pwd and read-only git, nothing that takes a path: files are read with
+      # the read/grep/grep_files/glob tools. It runs unattended, so nothing asks.
       default: deny
-      allow: [pwd, ls, "ls *", "wc *", "rg *", head, "head *", tail, "tail *",
+      out_of_workdir: deny
+      bash_read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      allow: [pwd,
               "git status", "git status *", "git log", "git log *",
-              "git diff", "git diff *", "git show *", "git blame *",
-              "git ls-files", "git ls-files *", "git rev-parse *"]
-      deny: ["git *--output*", "rg *--pre*", "rg *--hostname-bin*"]
+              "git diff", "git diff *", "git show", "git show *",
+              "git blame", "git blame *", "git ls-files", "git ls-files *",
+              "git rev-parse", "git rev-parse *"]
+      deny: [
+        "git -*",
+        "git *--output *", "git *--output=*", "git *--ext-*", "git *--textc*",
+        "git *--show-signature*", "git *%G*",
+        "git *--no-index*", "git diff* /*", "git diff* ~*", "git diff*../*", "git diff* ..",
+        "git diff*$*", 'git diff*`*', "git * -O*", "git *--pathspec*",
+        "git blame*--con*", "git blame*--ignore-revs*", "git blame*-S*",
+        "git ls-files*--exclude-f*", "git ls-files*-X*"]
 tool_config:
   node:
     input_schema:
@@ -147,11 +163,11 @@ Then, for each such finding:
 
 Read nothing else.
 
-`bash` runs only `git` (`status`, `log`, `diff`, `show`, `blame`,
-`ls-files`, `rev-parse`), `rg`, `ls`, `wc`, `head`, `tail` and `pwd`, and
-every stage of a pipeline or `;`/`&&` list must be one of them: `cat`, `sed`,
-`echo` and every other program are refused. Run separate commands as
-separate calls in one round.
+`bash` runs only `pwd` and read-only `git` (`status`, `log`, `diff`, `show`,
+`blame`, `ls-files`, `rev-parse`), inside this project. A program that takes
+a path -- `cat`, `head`, `sed` -- is refused: read files with `read`; a filter
+after a pipe (`git show <b>:<file> | head -n 40 | tail -n 20`) is fine. Run
+separate commands as separate calls in one round.
 
 **Write.** Each field has a size; keep to it:
 

@@ -76,7 +76,12 @@ async def _run_with_retry(cfg: Config, label: str, preset: str, payload: dict[st
     """
     kw.setdefault("group", cfg.group_id)
     run = await node.run_node(cfg.minimal_cmd, preset, payload, cwd=cfg.workdir, **kw)
-    if run.result is not None or run.exit_code in (node.OK, node.FAILED, node.REJECTED, node.CANCELLED, node.CANNOT_RUN, node.STOPPED):
+    # Not on 2 or 6 either: a planner or merger that ran out of rounds, or ended
+    # without a result, would most likely do the same again, at the same cost.
+    if run.result is not None or run.exit_code in (
+        node.OK, node.FAILED, node.REJECTED, node.CANCELLED, node.CANNOT_RUN, node.STOPPED,
+        node.TURN_CEILING, node.NO_RESULT,
+    ):
         return run
     if run.exit_code in (node.MODEL_ERROR, node.NO_SERVER):
         cfg.log(f"{label}: {node.describe_exit(run.exit_code)} ({run.reason}); retrying in {cfg.retry_delay:.0f}s")
@@ -196,6 +201,14 @@ def _entries(workdir: str, path: str) -> list[str]:
     return names if base == "." else [f"{base}/{n}" for n in names]
 
 
+def planned_units(the_plan: Plan) -> list[Unit]:
+    """The plan's units as the review runs them, ids `u01-<name>`, `u02-...` in plan order."""
+    return [
+        Unit(f"u{i:02d}-{slug(u.get('name', ''), 'unit')}", list(u["paths"]), list(u.get("topics") or ["bugs"]), u.get("intent", ""))
+        for i, u in enumerate(the_plan.units, 1)
+    ]
+
+
 def split_unit(unit: Unit, workdir: str) -> list[Unit] | None:
     paths = unit.paths
     if len(paths) == 1:
@@ -209,18 +222,25 @@ def split_unit(unit: Unit, workdir: str) -> list[Unit] | None:
     ]
 
 
-async def review(cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = None) -> list[Outcome]:
-    """Run every unit; outcomes collect in `outcomes`, so an interrupted caller keeps what finished."""
+async def review(
+    cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = None, pending: dict[str, Unit] | None = None
+) -> list[Outcome]:
+    """Run every unit. Outcomes collect in `outcomes`, so an interrupted caller keeps
+    what finished; `pending` holds every launched unit -- halves and follow-ups
+    included -- until it has an outcome or is split, so it names what did not finish."""
     rng = the_plan.range
     sem = asyncio.Semaphore(cfg.concurrency)
     outcomes = [] if outcomes is None else outcomes
+    pending = {} if pending is None else pending
     tasks: set[asyncio.Task[None]] = set()
     finished = 0
 
     def submit(unit: Unit, delay: float = 0.0, attempts: list[dict[str, Any]] | None = None) -> None:
+        pending[unit.id] = unit
         tasks.add(asyncio.create_task(run_one(unit, delay, attempts or [])))
 
     def give_up(unit: Unit, run: NodeRun | None, attempts: list[dict[str, Any]], reason: str) -> None:
+        pending.pop(unit.id, None)
         outcomes.append(Outcome(unit, None, run.exit_code if run else None, reason, run.session_id if run else None, attempts))
         cfg.log(f"{unit.id}: NOT REVIEWED -- {reason}")
 
@@ -250,6 +270,7 @@ async def review(cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = N
         # JSON on stdout is the unit's result whatever the exit code.
         if run.result is not None:
             res = run.result
+            pending.pop(unit.id, None)
             outcomes.append(Outcome(unit, res, run.exit_code, "", run.session_id, attempts))
             n = len(res.get("findings") or [])
             listed = [p for p in res.get("not_covered") or [] if isinstance(p, str) and p.strip()]
@@ -285,6 +306,7 @@ async def review(cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = N
             what = "timed out" if run.timed_out else node.describe_exit(code)
             if halves:
                 cfg.log(f"{unit.id}: {what} without a result; splitting into {', '.join(h.id for h in halves)}")
+                pending.pop(unit.id, None)  # replaced by its halves
                 for h in halves:
                     submit(h)
             else:
@@ -298,8 +320,8 @@ async def review(cfg: Config, the_plan: Plan, outcomes: list[Outcome] | None = N
         else:
             give_up(unit, run, attempts, f"failed twice, last {node.describe_exit(code)}: {run.reason}")
 
-    for i, u in enumerate(the_plan.units, 1):
-        submit(Unit(f"u{i:02d}-{slug(u.get('name', ''), 'unit')}", list(u["paths"]), list(u.get("topics") or ["bugs"]), u.get("intent", "")))
+    for u in planned_units(the_plan):
+        submit(u)
 
     try:
         while tasks:
@@ -353,10 +375,14 @@ def mechanical_merge(outcomes: list[Outcome], note: str) -> Merged:
     for o in sorted(outcomes, key=unit_order):  # the first copy in plan order, not finish order
         for f in (o.result or {}).get("findings") or []:
             key = (f.get("file", ""), int(f.get("line", 0) or 0), f.get("summary", "").strip().lower())
-            if key in seen:
-                seen[key]["units"].append(o.unit.id)
-            else:
+            if key not in seen:
                 seen[key] = {**f, "units": [o.unit.id]}
+                continue
+            seen[key]["units"].append(o.unit.id)
+            rank = {s: i for i, s in enumerate(SEVERITIES)}
+            if rank.get(f.get("severity"), 9) < rank.get(seen[key].get("severity"), 9):
+                # The most severe copy wins, with its own detail.
+                seen[key] = {**f, "units": seen[key]["units"]}
     findings = _sort_findings(list(seen.values()))
     counts = {s: sum(f.get("severity") == s for f in findings) for s in SEVERITIES}
     reviewed = sum(o.reviewed for o in outcomes)
