@@ -37,7 +37,7 @@ if argv[:1] == ["group"]:
     sub = argv[1]
     if sub == "create":
         print(json.dumps({"id": "01GROUPULID", "name": "minimal-review-2026-12-27",
-                          "title": flag("--title"), "project": os.getcwd()}))
+                          "title": next((x.split("=", 1)[1] for x in argv if x.startswith("--title=")), flag("--title")), "project": os.getcwd()}))
     sys.exit(0)
 
 # `minimal plugin call cost-tracker totals {"group": ID}`: the group's spend.
@@ -47,6 +47,9 @@ if argv[:3] == ["plugin", "call", "cost-tracker"]:
         print("cost-tracker: unavailable", file=sys.stderr)
         sys.exit(70)
     gid = json.loads(argv[4])["group"]
+    if os.environ.get("FAKE_COST_BAD"):  # a reply of the wrong shape
+        print(json.dumps({"group_id": gid, "total_cost": None, "members": "x"}))
+        sys.exit(0)
     print(json.dumps({"group_id": gid, "session_id": "", "total_cost": 0.4237, "total_cost_known": True, "currency": "USD",
                       "members": [{"session_id": "S-plan", "total_cost": 0.2, "total_cost_known": True}]}))
     sys.exit(0)
@@ -78,6 +81,8 @@ def fail(code, reason, session="S-x"):
 
 if agent == "review-planner":
     plan_file = state / "plan.json"
+    if os.environ.get("FAKE_PLAN_CEILING"):  # ran out of rounds without submitting
+        fail(2, "", "S-plan")
     if os.environ.get("FAKE_PLAN_SLOW"):
         time.sleep(30)
     if os.environ.get("FAKE_PLAN_FAIL"):

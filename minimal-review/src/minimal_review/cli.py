@@ -117,14 +117,16 @@ async def _run(
     # The code state the reviewers are given, taken before the first one starts.
     snapshot = report.git_snapshot(cfg.workdir, the_plan.range)
     outcomes: list[pipeline.Outcome] = []
+    pending: dict[str, pipeline.Unit] = {}
     interrupted = False
     try:
-        await pipeline.review(cfg, the_plan, outcomes)
+        await pipeline.review(cfg, the_plan, outcomes, pending)
         merged = await pipeline.merge(cfg, the_plan, outcomes)
     except asyncio.CancelledError:
         # Ctrl-C or SIGTERM after planning: keep what finished, without another model call.
         interrupted = True
         done = sum(o.reviewed for o in outcomes)
+        outcomes.extend(pipeline.Outcome(u, None, None, "interrupted before it finished") for u in pending.values())
         cfg.warn(f"interrupted: writing a partial report ({done} of {len(the_plan.units)} planned units reviewed)")
         merged = pipeline.mechanical_merge(
             outcomes, f"Interrupted: {done} of {len(the_plan.units)} planned units were reviewed; "
@@ -253,30 +255,32 @@ def main(argv: list[str] | None = None) -> int:
     grouped = not (args.no_group or args.plan_only)
     if args.plan_only:
         cfg.planner_retention = "scratch"
+    state: dict[str, Any] = {"report": None, "reviewed": 0}
+    code = EXIT_FAILED
+    group: groups.Group | None = None
+    # SIGTERM stops the review the way Ctrl-C does -- children cancelled, a partial
+    # report, the group closed -- and Ctrl-C works even where the caller started
+    # us with SIGINT ignored (a background job of a non-interactive shell).
+    # Installed before the group exists, and the group made inside the try, so
+    # no signal between its creation and the run can leave it open.
+    previous_int = signal.signal(signal.SIGINT, signal.default_int_handler)
+    previous_term = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     try:
         group = groups.create(
             cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log,
             max_usd=args.max_usd, warn=cfg.warn,
         ) if grouped else None
+        if grouped and group is None and args.max_usd is not None:
+            # The budget lives on the group: without one, nothing would enforce it.
+            print("minimal-review: --max-usd needs the session group, which could not be created; "
+                  "not starting the review", file=sys.stderr)
+        else:
+            cfg.group_id = group.id if group else None
+            code = asyncio.run(_run(args, cfg, request, group, state))
     except groups.Unsupported as e:
-        print(f"minimal-review: this minimal has no session groups ({e}); update minimal, "
-              "or pass --no-group", file=sys.stderr)
-        return EXIT_FAILED
-    if grouped and group is None and args.max_usd is not None:
-        # The budget lives on the group: without one, nothing would enforce it.
-        print("minimal-review: --max-usd needs the session group, which could not be created; "
-              "not starting the review", file=sys.stderr)
-        return EXIT_FAILED
-    cfg.group_id = group.id if group else None
-    state: dict[str, Any] = {"report": None, "reviewed": 0}
-    code = EXIT_FAILED
-    # SIGTERM stops the review the way Ctrl-C does -- children cancelled, a partial
-    # report, the group closed -- and Ctrl-C works even where the caller started
-    # us with SIGINT ignored (a background job of a non-interactive shell).
-    previous_int = signal.signal(signal.SIGINT, signal.default_int_handler)
-    previous_term = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
-    try:
-        code = asyncio.run(_run(args, cfg, request, group, state))
+        print(f"minimal-review: minimal refused the group command ({e}); a minimal with session "
+              "groups is needed, or pass --no-group", file=sys.stderr)
+        code = EXIT_FAILED
     except pipeline.PipelineError as e:
         print(f"minimal-review: {e}", file=sys.stderr)
         code = EXIT_FAILED

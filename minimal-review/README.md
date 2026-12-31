@@ -21,7 +21,7 @@ request ──▶ review-planner ──▶ review-node × N (parallel, -j) ─�
      `not_covered` get one follow-up unit (whose own leftovers stay uncovered),
      after the same existence check (an entry that is not a path is ignored);
    - exit 2/6 without a result, or `--unit-timeout`: split the unit's paths in
-     two (a unit of one directory is first expanded to its entries on disk)
+     two (a unit of one directory is first expanded to its entries on disk, hidden ones skipped)
      -- the halves are never split again,
      though they may be relaunched once after an error, like any unit;
    - exit 3/69: relaunch once after `--retry-delay`; any other code: relaunch
@@ -74,7 +74,7 @@ summary line; `>= $X` means some turn could not be priced.
 ### Without git
 
 Git is optional. In a plain directory, or with no git installed, the planner
-maps the files with `ls`, `glob` and `wc` and plans the files as they are
+maps the files with the `glob` and `grep_files` tools and plans the files as they are
 (range `""`); the reviewers read them whole. Where git is there, it only adds:
 commit ranges to review, and the code state in the report header (the range
 as `git rev-parse` resolved it, or the commit checked out and whether the

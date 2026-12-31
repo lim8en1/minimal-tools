@@ -18,8 +18,14 @@ presets such as `review-node` -- belongs to
 
 The tools run minimal agents unattended (`minimal run`), with presets they
 install into minimal's config directory. Those presets are read-only by
-design: their bash allows only read programs, and a headless run denies every
-permission that would ask. In scope: a shipped preset that lets an agent write,
+design -- the permission block of minimal's read-only `review-node`: read tools
+and bash denied outside the reviewed project (the temp dir aside), bash limited
+to `pwd` and read-only `git` with git's external-program options denied, and a
+headless run denying every permission that would ask. One limit, shared with
+`review-node`: helpers a repository configures for itself (`core.fsmonitor`,
+external diff and textconv drivers in its `.git/config`) can still run when
+git does -- review an untrusted repository in an isolated environment. In scope: a
+shipped preset that lets an agent write,
 run other programs or read outside the reviewed directory; a tool passing
 untrusted text (a request, a planner's or reviewer's output) to a shell or a
 file path unsafely; a tool writing outside the paths it documents (for

@@ -468,7 +468,7 @@ def test_group_lifecycle(env):
     code, calls, data, out = env([unit("a", "a.c"), unit("b", "b.c")])
     assert code == 0
     create, finish = env.group_calls
-    assert create == ["create", "--tool", "minimal-review", "--title", "Review this repository.", "--json",
+    assert create == ["create", "--tool", "minimal-review", "--title=Review this repository.", "--json",
                       "--retention", "runs"]
     assert finish == ["finish", "01GROUPULID", "--status", "ok", "--output", str(out.resolve())]
     # every run joins by id, the merge resume included
@@ -497,7 +497,7 @@ def test_minimal_without_groups_is_refused(env, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_NO_GROUPS", "1")
     code, calls, data, _ = env([unit("a", "a.c")])
     assert code == 1 and calls == [] and data is None
-    assert "has no session groups" in capsys.readouterr().err
+    assert "minimal refused the group command (unexpected argument: group)" in capsys.readouterr().err
 
 
 def test_group_errors_never_fail_the_review(env, monkeypatch):
@@ -637,6 +637,7 @@ def test_interrupt_writes_a_partial_report_and_finishes_the_group(tmp_path, sig)
     assert code == 130
     assert finish == [["finish", "01GROUPULID", "--status", "partial", "--output", str(out.resolve())]]
     assert "Interrupted: 1 of 2 planned units were reviewed" in out.read_text()
+    assert "- `slow.c` -- u02-s: interrupted before it finished" in out.read_text()  # the unit that did not finish
 
 
 def test_interrupt_while_planning_fails_the_group(tmp_path):
@@ -665,3 +666,78 @@ def test_attached_session_line():
     assert _SESSION_RE.search("[session 01ABC, attached]").group(1) == "01ABC"
     run = NodeRun(7, None, "[session 01ABC, attached]\nno usable input\n", "01ABC")
     assert run.reason == "no usable input"  # the status line stays out of the reason
+
+
+
+def test_malformed_cost_reply_is_only_a_warning(env, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_COST_BAD", "1")
+    code, _, data, out = env([unit("a", "a.c")])
+    assert code == 0 and data["cost"] is None and out.exists()
+    assert "could not read its cost" in capsys.readouterr().err
+
+
+def test_planner_out_of_rounds_is_not_relaunched(env, monkeypatch):
+    monkeypatch.setenv("FAKE_PLAN_CEILING", "1")
+    code, calls, data, _ = env([unit("a", "a.c")])
+    assert code == 1 and [c["agent"] for c in calls] == ["review-planner"]
+
+
+def test_install_keeps_mode_and_leaves_no_temp_files(tmp_path, monkeypatch):
+    import os, stat
+    from minimal_review import presets
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path))
+    presets.install()
+    planner = tmp_path / "agents" / "review-planner.md"
+    assert stat.S_IMODE(planner.stat().st_mode) == 0o644
+    planner.write_text("edited")
+    os.chmod(planner, 0o600)
+    presets.install(force=True)
+    assert stat.S_IMODE(planner.stat().st_mode) == 0o600  # --force does not widen a restricted copy
+    assert not [p.name for p in (tmp_path / "agents").iterdir() if p.name.endswith(".tmp")]
+
+
+def test_fallback_merge_keeps_the_most_severe_copy():
+    from minimal_review.pipeline import mechanical_merge
+    def res(sev, detail):
+        return {"scope": "", "checked": [], "not_covered": [], "findings": [
+            {"severity": sev, "file": "a.c", "line": 3, "summary": "Same bug", "detail": detail, "verified": True}]}
+    m = mechanical_merge([_outcome("u01-a", ["a.c"], res("minor", "weak")), _outcome("u02-b", ["a.c"], res("major", "strong"))], "")
+    assert len(m.findings) == 1
+    assert (m.findings[0]["severity"], m.findings[0]["detail"], m.findings[0]["units"]) == ("major", "strong", ["u01-a", "u02-b"])
+
+
+def test_request_stays_on_one_header_line():
+    from minimal_review.pipeline import Merged, Plan
+    from minimal_review.report import render_markdown
+    md = render_markdown("check this\n## Coverage\n**Full:** everything", Plan("t", "", "", [], [], None), [],
+                         Merged("v", [], [], True), "d")
+    assert not any(line.startswith("## ") for line in md.splitlines())  # no section injected
+    assert "check this ## Coverage **Full:** everything" in md.splitlines()[2]
+
+
+def test_interrupt_lists_the_exact_half_that_did_not_finish(tmp_path):
+    # u01-b is split; its first half finishes, the second is running when the signal comes
+    code, calls, out = _interrupt(tmp_path, "TERM", [unit("b", "big1.c", "bigslow.c")], wait_for='["bigslow.c"]')
+    text = out.read_text()
+    assert code == 130
+    assert "- `bigslow.c` -- u01-b.2: interrupted before it finished" in text
+    assert "`big1.c`" in text.split("**Full:**", 1)[1].split("\n", 1)[0]
+
+
+def test_backup_never_writes_through_a_dangling_symlink(tmp_path, monkeypatch):
+    from minimal_review import presets
+    monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path))
+    presets.install()
+    agents = tmp_path / "agents"
+    target = tmp_path / "elsewhere.txt"
+    (agents / "review-planner.md.bak").symlink_to(target)  # dangling: target does not exist
+    (agents / "review-planner.md").write_text("edited")
+    presets.install(force=True)
+    assert not target.exists() and (agents / "review-planner.md.bak.2").read_text() == "edited"
+
+
+def test_verdict_stays_on_one_line():
+    from minimal_review.pipeline import Merged, Plan
+    from minimal_review.report import render_markdown
+    md = render_markdown("r", Plan("t", "", "", [], [], None), [], Merged("Sound.\n## Fake section\n- fake", [], [], True), "d")
+    assert not any(line.startswith(("## Fake", "- fake")) for line in md.splitlines())

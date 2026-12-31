@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
+import stat
 from importlib import resources
 from pathlib import Path
 
@@ -37,19 +39,37 @@ def _shipped_or_none(name: str) -> str | None:
         return None
 
 
-def _read(path: Path) -> str | None:
-    """The file's text, or None when it cannot be read as UTF-8."""
+def _read(path: Path) -> tuple[str | None, str]:
+    """(the file's text, "") -- or (None, why it cannot be read)."""
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
+        return path.read_text(encoding="utf-8"), ""
+    except UnicodeDecodeError:
+        return None, "not UTF-8"
+    except OSError as e:
+        return None, e.strerror or str(e)
+
+
+def _write_atomically(dest: Path, text: str) -> None:
+    """Replace `dest` in one step, through a temp file of its own (no fixed name
+    two installs could share, nothing followed through a planted link), keeping
+    the mode `dest` had -- 0644 for a new file."""
+    mode = stat.S_IMODE(dest.stat().st_mode) if dest.exists() else 0o644
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, dest)  # atomic: an interrupted install leaves the old file
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _backup_path(dest: Path) -> Path:
     """<name>.bak, or .bak.2, .bak.3, ... so no earlier backup is lost."""
     bak = dest.with_name(dest.name + ".bak")
     n = 2
-    while bak.exists():
+    while os.path.lexists(bak):  # a dangling symlink is taken too: never write through it
         bak = dest.with_name(f"{dest.name}.bak.{n}")
         n += 1
     return bak
@@ -69,34 +89,28 @@ def install(force: bool = False) -> tuple[list[str], bool]:
     lines, ok = [], True
     for name in SHIPPED:
         dest = agents / f"{name}.md"
-        tmp = dest.with_name(f".{dest.name}.tmp")
         try:
             text = shipped_text(name)
             if dest.exists():
-                current = _read(dest)
+                current, why = _read(dest)
                 if current == text:
                     lines.append(f"{dest}: up to date")
                     continue
                 if not force:
                     if current is None:  # not something a run can use either
                         ok = False
-                        lines.append(f"{dest}: cannot be read as UTF-8, left alone (--force replaces it, keeping a .bak)")
+                        lines.append(f"{dest}: cannot be read ({why}), left alone (--force replaces it, keeping a .bak)")
                     else:
                         lines.append(f"{dest}: differs from the shipped version, left alone (--force replaces it, keeping a .bak)")
                     continue
                 bak = _backup_path(dest)
                 shutil.copy2(dest, bak)
                 lines.append(f"{dest}: previous copy kept as {bak.name}")
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, dest)  # atomic: an interrupted install leaves the old file
+            _write_atomically(dest, text)
             lines.append(f"{dest}: installed")
         except (OSError, UnicodeDecodeError) as e:
             ok = False
             lines.append(f"{dest}: not installed: {e}")
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
     if not (agents / "review-node.md").exists():
         ok = False
         lines.append(f"{agents / 'review-node.md'}: missing -- it ships with minimal (bundled/agents/review-node.md)")
@@ -112,10 +126,10 @@ def check() -> tuple[list[str], list[str]]:
         if not path.exists():
             hint = "run `minimal-review --install-presets`" if name in SHIPPED else "it ships with minimal (bundled/agents/)"
             errors.append(f"preset {name} not found at {path}: {hint}")
-        elif (current := _read(path)) is None:
-            errors.append(f"preset {name} at {path} cannot be read as UTF-8")
+        elif (read := _read(path))[0] is None:
+            errors.append(f"preset {name} at {path} cannot be read ({read[1]})")
         elif name in SHIPPED and (shipped := _shipped_or_none(name)) is None:
             errors.append(f"the {name} preset packaged with minimal-review cannot be read: reinstall minimal-review")
-        elif name in SHIPPED and current != shipped:
+        elif name in SHIPPED and read[0] != shipped:
             warnings.append(f"{path} differs from the version this tool ships (`--install-presets --force` updates it)")
     return errors, warnings

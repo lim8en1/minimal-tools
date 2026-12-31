@@ -47,7 +47,8 @@ def _call(minimal_cmd: list[str], args: list[str], cwd: str) -> dict:
     """Run `minimal group ...`; return its --json output."""
     try:
         proc = subprocess.run(
-            [*minimal_cmd, "group", *args], cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S,
+            [*minimal_cmd, "group", *args], cwd=cwd, capture_output=True, text=True, errors="replace",
+            timeout=_TIMEOUT_S,
             start_new_session=True,  # out of the terminal's process group: Ctrl-C does not reach it
         )
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -77,7 +78,7 @@ def create(
     `cost-tracker.group_max_usd`, and a run that meets it exits 8 with
     `[stopped cost-tracker.group_budget]`.
     """
-    args = ["create", "--tool", TOOL, "--title", title, "--json"]
+    args = ["create", "--tool", TOOL, f"--title={title}", "--json"]  # =: a title may start with "-"
     if retention:
         args += ["--retention", retention]
     if max_usd is not None:
@@ -114,24 +115,33 @@ def cost(
     try:
         proc = subprocess.run(
             [*minimal_cmd, "plugin", "call", "cost-tracker", "totals", json.dumps({"group": group.id})],
-            cwd=cwd, capture_output=True, text=True, timeout=_TIMEOUT_S,
-            start_new_session=True,  # out of the terminal's process group: Ctrl-C does not reach it,
+            cwd=cwd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_S,
+            start_new_session=True,  # out of the terminal's process group: Ctrl-C does not reach it
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or f"exit {proc.returncode}")
         data = json.loads(proc.stdout)
-        if not isinstance(data, dict) or "total_cost" not in data:
-            raise RuntimeError(f"no total_cost in {proc.stdout.strip()[:200]!r}")
-    except (OSError, subprocess.TimeoutExpired, RuntimeError, json.JSONDecodeError) as e:
+        if not isinstance(data, dict) or not _is_amount(data.get("total_cost")):
+            raise RuntimeError(f"no numeric total_cost in {proc.stdout.strip()[:200]!r}")
+        members = data.get("members") or []
+        if not isinstance(members, list):
+            raise RuntimeError(f"members is not a list in {proc.stdout.strip()[:200]!r}")
+        return {
+            "total_usd": float(data["total_cost"]),
+            # False when some turn could not be priced: the total is then a floor.
+            "known": bool(data.get("total_cost_known", True)),
+            "currency": str(data.get("currency") or "USD"),
+            "members": [
+                {"session_id": m.get("session_id"),
+                 "total_usd": float(m["total_cost"]) if _is_amount(m.get("total_cost")) else None,
+                 "known": bool(m.get("total_cost_known", True))}
+                for m in members if isinstance(m, dict)
+            ],
+        }
+    except (OSError, subprocess.TimeoutExpired, RuntimeError, ValueError) as e:  # JSONDecodeError is a ValueError
         (warn or log)(f"group: could not read its cost ({e})")
         return None
-    return {
-        "total_usd": data["total_cost"],
-        # False when some turn could not be priced: the total is then a floor.
-        "known": bool(data.get("total_cost_known", True)),
-        "currency": data.get("currency", "USD"),
-        "members": [
-            {"session_id": m.get("session_id"), "total_usd": m.get("total_cost"), "known": bool(m.get("total_cost_known", True))}
-            for m in data.get("members") or [] if isinstance(m, dict)
-        ],
-    }
+
+
+def _is_amount(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
