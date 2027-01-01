@@ -208,8 +208,6 @@ def main(argv: list[str] | None = None) -> int:
         lines, ok = presets.install(force=args.force)
         for line in lines:
             print(line)
-        print("A running minimal server keeps the presets it has already loaded: restart it "
-              "(minimal-server) so an updated preset takes effect.")
         return EXIT_OK if ok else EXIT_FAILED
 
     log = (lambda _msg: None) if args.quiet else (lambda msg: print(f"[minimal-review] {msg}", file=sys.stderr, flush=True))

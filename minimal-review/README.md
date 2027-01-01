@@ -95,10 +95,9 @@ minimal-review --install-presets          # review-planner, review-merger -> ~/.
 `review-node` ships with minimal (seeded into the config dir from
 `bundled/agents/`). The presets go in the config dir, not the project's
 `.minimal/agents/`: a project-local preset may only narrow permissions, so its
-read-only bash allows would ask, and headless runs deny every ask. The
-minimal server caches a preset once it has resolved it: after updating one
-(`--install-presets --force`), restart the server, or it keeps running the old
-version.
+read-only bash allows would ask, and headless runs deny every ask. minimal
+reads presets from disk for every new run, so an updated preset takes effect
+on the next review; no server restart.
 `--install-presets` never overwrites an edited copy unless `--force` (which
 keeps a `.bak`).
 
