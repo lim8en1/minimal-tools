@@ -13,16 +13,23 @@ tool_choice: final
 context_contributors: {enable: [permissions-brief]}
 # Read-only, and only inside the reviewed project (the system temp dir
 # aside) -- the permission block of minimal's bundled review-node.
-tools:
-  - read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
 plugins:
-  - skills:
+  tools-fs:
+    enabled_tools: [read]
+    permissions:
+      read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  tools-search:
+    enabled_tools: [grep, grep_files, glob]
+    permissions:
+      grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  skills:
+    permissions:
       # In the system prompt: every unit brief is an agent task.
       prompt-writing-and-qa: preload
-  - tools-bash:
+  tools-bash:
+    permissions:
       # pwd and read-only git, nothing that takes a path: files are read with
       # the read/grep/grep_files/glob tools. It runs unattended, so nothing asks.
       default: deny
@@ -42,56 +49,57 @@ plugins:
         "git diff*$*", 'git diff*`*', "git * -O*", "git *--pathspec*",
         "git blame*--con*", "git blame*--ignore-revs*", "git blame*-S*",
         "git ls-files*--exclude-f*", "git ls-files*-X*"]
-tool_config:
   node:
-    input_schema:
-      type: object
-      additionalProperties: false
-      required: [request, max_units]
-      properties:
-        request: {type: string, description: "What the user asked to have reviewed"}
-        max_units: {type: integer, minimum: 1, description: "Most units the plan may have"}
-    output_schema:
-      type: object
-      additionalProperties: false
-      required: [report_name, range, purpose, units, left_out]
-      properties:
-        report_name: {type: string, description: "A few words in kebab-case naming the review; the report's file name, e.g. permission-rework"}
-        range:
-          type: string
-          description: "The commit range every unit reviews (a..b, a...b, HEAD for uncommitted changes), or \"\" for the files as they are"
-        purpose: {type: string, description: "One sentence, concise: what the reviewed change or code is for"}
-        units:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required: [name, paths, topics, intent]
-            properties:
-              name: {type: string, description: "A few words in kebab-case naming the unit"}
-              paths:
-                type: array
-                items: {type: string}
-                description: "Repo-relative files or directories the reviewer reads; at least one"
-              topics:
-                type: array
-                items: {type: string}
-                description: "What to look for: bugs, races, contracts, security, error handling, prompt quality, ..."
-              intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; facts only from what you read, anything inferred as a question for the reviewer; the reviewer knows nothing else"}
-        left_out:
-          type: array
-          description: "What in scope no unit covers; empty when the units cover everything"
-          items:
-            type: object
-            additionalProperties: false
-            required: [paths, why]
-            properties:
-              paths:
-                type: array
-                items: {type: string}
-                description: "Repo-relative files or directories left out"
-              why: {type: string, description: "One line: why they are left out"}
-    description: Submit the review plan.
+    enabled_tools: []
+    options:
+      input_schema:
+        type: object
+        additionalProperties: false
+        required: [request, max_units]
+        properties:
+          request: {type: string, description: "What the user asked to have reviewed"}
+          max_units: {type: integer, minimum: 1, description: "Most units the plan may have"}
+      output_schema:
+        type: object
+        additionalProperties: false
+        required: [report_name, range, purpose, units, left_out]
+        properties:
+          report_name: {type: string, description: "A few words in kebab-case naming the review; the report's file name, e.g. permission-rework"}
+          range:
+            type: string
+            description: "The commit range every unit reviews (a..b, a...b, HEAD for uncommitted changes), or \"\" for the files as they are"
+          purpose: {type: string, description: "One sentence, concise: what the reviewed change or code is for"}
+          units:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              required: [name, paths, topics, intent]
+              properties:
+                name: {type: string, description: "A few words in kebab-case naming the unit"}
+                paths:
+                  type: array
+                  items: {type: string}
+                  description: "Repo-relative files or directories the reviewer reads; at least one"
+                topics:
+                  type: array
+                  items: {type: string}
+                  description: "What to look for: bugs, races, contracts, security, error handling, prompt quality, ..."
+                intent: {type: string, description: "One paragraph, detailed: what this code is for and what correct behaviour looks like, with function, type and invariant names verbatim; facts only from what you read, anything inferred as a question for the reviewer; the reviewer knows nothing else"}
+          left_out:
+            type: array
+            description: "What in scope no unit covers; empty when the units cover everything"
+            items:
+              type: object
+              additionalProperties: false
+              required: [paths, why]
+              properties:
+                paths:
+                  type: array
+                  items: {type: string}
+                  description: "Repo-relative files or directories left out"
+                why: {type: string, description: "One line: why they are left out"}
+      description: Submit the review plan.
 ---
 
 You plan a code review that other agents carry out. You do not review the code

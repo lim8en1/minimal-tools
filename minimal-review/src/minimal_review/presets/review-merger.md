@@ -14,13 +14,19 @@ tool_choice: final
 context_contributors: {enable: [permissions-brief]}
 # Read-only, and only inside the reviewed project (the system temp dir
 # aside) -- the permission block of minimal's bundled review-node.
-tools:
-  - read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
-  - glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
 plugins:
-  - tools-bash:
+  tools-fs:
+    enabled_tools: [read]
+    permissions:
+      read: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  tools-search:
+    enabled_tools: [grep, grep_files, glob]
+    permissions:
+      grep: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      grep_files: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+      glob: {out_of_workdir: {default: deny, allow: ["/tmp/**", "/private/tmp/**", "/private/var/folders/*/*/T/**"]}}
+  tools-bash:
+    permissions:
       # pwd and read-only git, nothing that takes a path: files are read with
       # the read/grep/grep_files/glob tools. It runs unattended, so nothing asks.
       default: deny
@@ -39,74 +45,75 @@ plugins:
         "git diff*$*", 'git diff*`*', "git * -O*", "git *--pathspec*",
         "git blame*--con*", "git blame*--ignore-revs*", "git blame*-S*",
         "git ls-files*--exclude-f*", "git ls-files*-X*"]
-tool_config:
   node:
-    input_schema:
-      type: object
-      additionalProperties: false
-      required: [results, not_reviewed]
-      properties:
-        results:
-          type: array
-          description: "One entry per unit that was reviewed"
-          items:
-            type: object
-            required: [unit, scope, findings]
-            properties:
-              unit: {type: string}
-              scope: {type: string}
-              findings: {type: array, items: {type: object}}
-        not_reviewed:
-          type: array
-          description: "Units that could not be reviewed, each with why"
-          items:
-            type: object
-            required: [unit, paths, reason]
-            properties:
-              unit: {type: string}
-              paths: {type: array, items: {type: string}}
-              reason: {type: string}
-    output_schema:
-      type: object
-      additionalProperties: false
-      required: [verdict, findings, dropped]
-      properties:
-        verdict:
-          type: string
-          description: "Up to one short paragraph, concise: the overall state of what was reviewed, and what part was not reviewed, if any. Not a list of the findings"
-        findings:
-          type: array
-          description: "The merged findings; empty when there are none"
-          items:
-            type: object
-            additionalProperties: false
-            required: [severity, file, line, summary, detail, units, verified]
-            properties:
-              severity: {type: string, enum: [blocking, major, minor]}
-              file: {type: string, description: "Repo-relative path"}
-              line: {type: integer, description: "1-based; 0 when not line-specific"}
-              summary: {type: string, description: "One sentence, concise: the defect, naming the function or setting verbatim"}
-              detail: {type: string, description: "One or two sentences, precise: the input or state, what goes wrong, and where, with function, variable and value names verbatim in backticks"}
-              units:
-                type: array
-                items: {type: string}
-                description: "Every unit that reported it"
-              verified: {type: boolean, description: "true only if a unit or you read the lines at this finding's own file and line and they say what it claims; false when you cannot tell"}
-        dropped:
-          type: array
-          description: "Findings removed because the cited code does not say what they claim; not duplicates"
-          items:
-            type: object
-            additionalProperties: false
-            required: [units, summary, reason]
-            properties:
-              units:
-                type: array
-                items: {type: string}
-                description: "Every unit that reported it"
-              summary: {type: string, description: "The finding's summary, verbatim"}
-              reason: {type: string, description: "One sentence: what the cited lines actually do"}
-    description: Submit the merged review. No findings is a valid result.
+    enabled_tools: []
+    options:
+      input_schema:
+        type: object
+        additionalProperties: false
+        required: [results, not_reviewed]
+        properties:
+          results:
+            type: array
+            description: "One entry per unit that was reviewed"
+            items:
+              type: object
+              required: [unit, scope, findings]
+              properties:
+                unit: {type: string}
+                scope: {type: string}
+                findings: {type: array, items: {type: object}}
+          not_reviewed:
+            type: array
+            description: "Units that could not be reviewed, each with why"
+            items:
+              type: object
+              required: [unit, paths, reason]
+              properties:
+                unit: {type: string}
+                paths: {type: array, items: {type: string}}
+                reason: {type: string}
+      output_schema:
+        type: object
+        additionalProperties: false
+        required: [verdict, findings, dropped]
+        properties:
+          verdict:
+            type: string
+            description: "Up to one short paragraph, concise: the overall state of what was reviewed, and what part was not reviewed, if any. Not a list of the findings"
+          findings:
+            type: array
+            description: "The merged findings; empty when there are none"
+            items:
+              type: object
+              additionalProperties: false
+              required: [severity, file, line, summary, detail, units, verified]
+              properties:
+                severity: {type: string, enum: [blocking, major, minor]}
+                file: {type: string, description: "Repo-relative path"}
+                line: {type: integer, description: "1-based; 0 when not line-specific"}
+                summary: {type: string, description: "One sentence, concise: the defect, naming the function or setting verbatim"}
+                detail: {type: string, description: "One or two sentences, precise: the input or state, what goes wrong, and where, with function, variable and value names verbatim in backticks"}
+                units:
+                  type: array
+                  items: {type: string}
+                  description: "Every unit that reported it"
+                verified: {type: boolean, description: "true only if a unit or you read the lines at this finding's own file and line and they say what it claims; false when you cannot tell"}
+          dropped:
+            type: array
+            description: "Findings removed because the cited code does not say what they claim; not duplicates"
+            items:
+              type: object
+              additionalProperties: false
+              required: [units, summary, reason]
+              properties:
+                units:
+                  type: array
+                  items: {type: string}
+                  description: "Every unit that reported it"
+                summary: {type: string, description: "The finding's summary, verbatim"}
+                reason: {type: string, description: "One sentence: what the cited lines actually do"}
+      description: Submit the merged review. No findings is a valid result.
 ---
 
 Earlier in this session you planned a code review. The units you planned have
