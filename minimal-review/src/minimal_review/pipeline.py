@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-from . import node
-from .node import NodeRun
+from minimal_core import node
+from minimal_core.node import NodeRun
 
 PLANNER = "review-planner"
 REVIEWER = "review-node"

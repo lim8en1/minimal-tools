@@ -16,12 +16,16 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Software Development :: Quality Assurance",
 ]
-dependencies = []
+dependencies = ["minimal-core"]
 
 [project.urls]
 Homepage = "https://github.com/lim8en1/minimal-tools/tree/main/minimal-review"
 Repository = "https://github.com/lim8en1/minimal-tools"
 Issues = "https://github.com/lim8en1/minimal-tools/issues"
+
+[tool.uv.sources]
+# The shared package is a sibling in this repository's uv workspace.
+minimal-core = { workspace = true }
 
 [project.scripts]
 minimal-review = "minimal_review.cli:main"

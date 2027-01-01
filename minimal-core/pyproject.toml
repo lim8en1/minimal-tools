@@ -1,0 +1,28 @@
+[project]
+name = "minimal-core"
+dynamic = ["version"]
+description = "Shared by the minimal-tools: running minimal nodes, session groups, preset installs."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "Nikolai Skliarenko" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/lim8en1/minimal-tools"
+Issues = "https://github.com/lim8en1/minimal-tools/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/minimal_core/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/minimal_core"]

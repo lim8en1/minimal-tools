@@ -261,7 +261,7 @@ def test_failed_unit_shown_when_its_paths_were_covered():
 
 
 def test_parse_result_skips_trailing_noise():
-    from minimal_review.node import _parse_result
+    from minimal_core.node import _parse_result
     assert _parse_result('{"a": 1}\nsome warning\n') == {"a": 1}
     assert _parse_result("no json here") is None
 
@@ -362,7 +362,7 @@ def test_write_error_names_the_file_that_failed(env, tmp_path, capsys):
 
 
 def test_group_line_stays_out_of_reasons():
-    from minimal_review.node import NodeRun
+    from minimal_core.node import NodeRun
     run = NodeRun(7, None, "[session S1]\n[group 01GROUP minimal-review-2026-12-28]\npaths missing\n", "S1")
     assert run.reason == "paths missing"
 
@@ -459,7 +459,7 @@ def test_works_without_git(tmp_path, monkeypatch):
 
 
 def test_notice_lines_stay_out_of_reasons():
-    from minimal_review.node import NodeRun
+    from minimal_core.node import NodeRun
     run = NodeRun(7, None, "[session S]\nnotice: project-local 1 instructions file ... /trust-directory\nfailed: no such path\n", "S")
     assert run.reason == "failed: no such path"
 
@@ -479,7 +479,7 @@ def test_group_lifecycle(env):
 
 
 def test_group_title_is_one_short_line():
-    from minimal_review.groups import TITLE_MAX, title_for
+    from minimal_core.groups import TITLE_MAX, title_for
     assert title_for("  review\n  the   diff ") == "review the diff"
     long = title_for("x " * 200)
     assert len(long) == TITLE_MAX and long.endswith("…")
@@ -563,7 +563,7 @@ def test_max_usd_needs_the_group(env):
 
 
 def test_stop_code_line_stays_out_of_reasons():
-    from minimal_review.node import NodeRun
+    from minimal_core.node import NodeRun
     run = NodeRun(8, None, "[session S]\n[stopped repetition-guard.repeated_response]\n", "S")
     assert run.stop_code == "repetition-guard.repeated_response" and run.reason == "stopped (repetition-guard.repeated_response)"
 
@@ -593,11 +593,12 @@ def test_unreadable_shipped_preset_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setenv("MINIMAL_CONFIG_DIR", str(tmp_path))
     presets.install()
     (tmp_path / "agents" / "review-node.md").write_text("x")
-    def broken(name):
+    import minimal_core.presets as core
+    def broken(package, name):
         raise OSError("gone")
-    monkeypatch.setattr(presets, "shipped_text", broken)
+    monkeypatch.setattr(core, "shipped_text", broken)
     errors, warnings = presets.check()
-    assert any("packaged with minimal-review cannot be read" in e for e in errors) and not warnings
+    assert any("packaged with minimal_review cannot be read" in e for e in errors) and not warnings
 
 
 
@@ -662,7 +663,7 @@ def test_review_node_limits_are_reported(env):
 
 
 def test_attached_session_line():
-    from minimal_review.node import NodeRun, _SESSION_RE
+    from minimal_core.node import NodeRun, _SESSION_RE
     assert _SESSION_RE.search("[session 01ABC, attached]").group(1) == "01ABC"
     run = NodeRun(7, None, "[session 01ABC, attached]\nno usable input\n", "01ABC")
     assert run.reason == "no usable input"  # the status line stays out of the reason
