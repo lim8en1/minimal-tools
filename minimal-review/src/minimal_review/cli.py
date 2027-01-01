@@ -18,7 +18,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import __version__, groups, pipeline, presets, report
+from minimal_core import groups
+
+from . import __version__, pipeline, presets, report
 
 DEFAULT_REQUEST = "Review this repository."
 
@@ -267,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     previous_term = signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     try:
         group = groups.create(
-            cfg.minimal_cmd, cfg.workdir, args.retention, groups.title_for(request), log,
+            cfg.minimal_cmd, cfg.workdir, "minimal-review", args.retention, groups.title_for(request), log,
             max_usd=args.max_usd, warn=cfg.warn,
         ) if grouped else None
         if grouped and group is None and args.max_usd is not None:

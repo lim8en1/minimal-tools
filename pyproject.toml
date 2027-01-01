@@ -1,0 +1,5 @@
+# The minimal-tools workspace: one lockfile for every tool and the core
+# package they share. Each member is still its own project, installable on
+# its own (`uv tool install ./minimal-review`).
+[tool.uv.workspace]
+members = ["minimal-core", "minimal-review"]

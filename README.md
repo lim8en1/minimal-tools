@@ -36,7 +36,9 @@ uv run --group dev pytest
 ```
 
 The tests need no model and no minimal: a fake `minimal` stands in for it.
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+The repository is a uv workspace: the tools share
+[minimal-core](minimal-core/), which comes with them on install. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

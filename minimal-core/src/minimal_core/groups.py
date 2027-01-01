@@ -1,9 +1,9 @@
-"""Group a review's sessions -- planner, nodes, merger -- as one minimal session group.
+"""Group a run's sessions -- planner, nodes, merger -- as one minimal session group.
 
-The group is created with a display title (the user's request), so the
-picker shows what the review was for; its slug stays the server's default
-(`minimal-review-<date>`, suffixed on collision). Always use the id the
-server reports back.
+The group is created with the tool's name and a display title (the user's
+request), so the picker shows what the run was for; its slug stays the
+server's default (`<tool>-<date>`, suffixed on collision). Always use the id
+the server reports back.
 
 A minimal without session groups or titles is not supported: `create`
 raises `Unsupported`. Any other group error is a warning and the review
@@ -18,7 +18,6 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-TOOL = "minimal-review"
 _TIMEOUT_S = 30.0
 _USAGE = 64
 
@@ -69,7 +68,7 @@ def _call(minimal_cmd: list[str], args: list[str], cwd: str) -> dict:
 
 
 def create(
-    minimal_cmd: list[str], cwd: str, retention: str | None, title: str, log: Callable[[str], None],
+    minimal_cmd: list[str], cwd: str, tool: str, retention: str | None, title: str, log: Callable[[str], None],
     max_usd: float | None = None, warn: Callable[[str], None] | None = None,
 ) -> Group | None:
     """The new group, or None after a warning. Raises Unsupported on a minimal without groups.
@@ -78,7 +77,7 @@ def create(
     `cost-tracker.group_max_usd`, and a run that meets it exits 8 with
     `[stopped cost-tracker.group_budget]`.
     """
-    args = ["create", "--tool", TOOL, f"--title={title}", "--json"]  # =: a title may start with "-"
+    args = ["create", "--tool", tool, f"--title={title}", "--json"]  # =: a title may start with "-"
     if retention:
         args += ["--retention", retention]
     if max_usd is not None:

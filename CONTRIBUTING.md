@@ -7,10 +7,14 @@ Security problems go through private reporting instead -- see
 
 ## Layout
 
-Each tool is its own uv project in its own directory (`minimal-review/`),
-with its own `pyproject.toml`, README and tests. A new tool is a new sibling
-directory and a row in the top-level README's table; the repository root is
-not a Python package.
+The repository is a uv workspace (the root `pyproject.toml` lists its
+members, and one `uv.lock` pins them all). Each tool is its own project in
+its own directory (`minimal-review/`), with its own `pyproject.toml`, README
+and tests, installable on its own. What the tools share -- running minimal
+nodes, session groups, preset installs -- lives in `minimal-core/`, a member
+every tool depends on (`minimal-core = { workspace = true }`); a change in how
+minimal is driven is made there once. A new tool is a new member and a row in
+the top-level README's table; the root itself is not a package.
 
 ## Principles
 
@@ -49,7 +53,7 @@ minimal: minimal-tools 1.2.x works with minimal 1.2.x. `main` follows
 minimal's `main`, so it may need a minimal newer than the last release.
 
 - When minimal releases X.Y, the commit that works with it is released as
-  X.Y.0: every tool's version set to X.Y.0, a signed-off commit, a `vX.Y.0`
+  X.Y.0: every member's version (the tools and minimal-core) set to X.Y.0, a signed-off commit, a `vX.Y.0`
   tag and a GitHub release.
 - Fixes and features in between are patch releases (X.Y.1, ...), as long as
   they still work with minimal X.Y.
